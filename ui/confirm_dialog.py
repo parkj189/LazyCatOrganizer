@@ -1,6 +1,6 @@
 import os
 import tkinter as tk
-from tkinter import ttk
+from tkinter import messagebox, ttk
 
 from organizer import actions
 from ui import theme
@@ -102,21 +102,26 @@ def _normcase_path(path):
     return os.path.normcase(os.path.normpath(path)) if path else ""
 
 
-def show_confirm_dialog(parent, proposal, on_done, pending_count=0):
+def show_confirm_dialog(parent, proposal, on_done, pending_count=0, bulk_eligible_count=0):
     """Show a popup asking the user to approve/edit the AI's suggestion for
     one downloaded file. Calls on_done(decision) exactly once, where decision
     is {"action": "move"|"delete"|"skip", "target_folder": str, "filename": str,
     "rename_target_to": str|None} (target_folder/filename only present for
     "move"), or {"action": "_bulk_approve_suggested"} if the user clicked
-    "Approve All as Suggested" - the caller is responsible for applying that
-    to every other pending proposal as well as this one. The destination,
-    the folder rename, and the file name are three independent choices -
-    approving one doesn't require accepting the others. Nothing is moved,
-    created, renamed, or deleted until the user clicks Approve.
+    "Approve All as Suggested" *and* confirmed the follow-up prompt - the
+    caller is responsible for applying that to every other pending proposal
+    as well as this one. The destination, the folder rename, and the file
+    name are three independent choices - approving one doesn't require
+    accepting the others. Nothing is moved, created, renamed, or deleted
+    until the user clicks Approve (or confirms the bulk-approve prompt).
 
     `pending_count` is how many *other* proposals are already queued behind
-    this one, purely for the "N more waiting" indicator / bulk-approve
-    button - it has no effect on this dialog's own decision.
+    this one, purely for the "N more waiting" indicator - it has no effect
+    on this dialog's own decision. `bulk_eligible_count` is exactly how many
+    files "Approve All as Suggested" would apply to (this one plus queued
+    ones, excluding ask_user suggestions), shown in that button's
+    confirmation prompt so a single click can never silently touch a large,
+    unreviewed batch.
     """
     summary = proposal["summary"]
     suggestion = proposal["suggestion"]
@@ -344,7 +349,20 @@ def show_confirm_dialog(parent, proposal, on_done, pending_count=0):
         finish({"action": "skip"})
 
     def approve_all_suggested():
-        finish({"action": "_bulk_approve_suggested"})
+        # A single click here can apply to many files at once with no
+        # further per-file review, so require an explicit, specific
+        # confirmation before it does anything.
+        confirmed = messagebox.askyesno(
+            "Approve All as Suggested",
+            f"This will immediately apply the AI's own suggestion to "
+            f"{bulk_eligible_count} file(s) - moving, deleting, or renaming "
+            f"folders as needed - without showing a dialog for each one. "
+            f"Files the AI wasn't confident about stay queued for individual "
+            f"review.\n\nContinue?",
+            parent=win,
+        )
+        if confirmed:
+            finish({"action": "_bulk_approve_suggested"})
 
     def approve():
         action = action_var.get()

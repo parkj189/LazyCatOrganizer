@@ -4,6 +4,7 @@ import subprocess
 
 from send2trash import send2trash
 
+from organizer import index_db
 from organizer.logging_setup import get_logger
 
 logger = get_logger(__name__)
@@ -76,8 +77,20 @@ def execute(original_path, action, target_folder=None, filename=None, rename_tar
 
         if action == "move":
             if rename_target_to and os.path.isdir(target_folder):
-                target_folder = rename_folder(target_folder, rename_target_to)
+                # Only ever rename a folder LazyOrganizer itself created
+                # earlier (tracked in index_db) - never one the user already
+                # had, even if the AI suggested it.
+                if index_db.is_app_created_folder(target_folder):
+                    target_folder = rename_folder(target_folder, rename_target_to)
+                else:
+                    logger.info(
+                        f"Ignoring folder rename suggestion for {target_folder} "
+                        f"- it wasn't created by LazyOrganizer."
+                    )
+            newly_created = not os.path.isdir(target_folder)
             os.makedirs(target_folder, exist_ok=True)
+            if newly_created:
+                index_db.mark_folder_created(target_folder)
             dest_path = _resolve_conflict(os.path.join(target_folder, filename))
             shutil.move(original_path, dest_path)
             return {"status": "moved", "destination": dest_path}

@@ -51,10 +51,37 @@ def _connection():
             "path TEXT PRIMARY KEY, size INTEGER, mtime REAL, hash TEXT)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_files_hash ON files(hash)")
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS created_folders (path TEXT PRIMARY KEY)"
+        )
         yield conn
         conn.commit()
     finally:
         conn.close()
+
+
+def mark_folder_created(path):
+    """Record that LazyOrganizer itself created this folder (as opposed to
+    it being a folder the user already had). Only folders in this list are
+    ever eligible for the AI's "rename this folder" suggestion - a folder
+    the user organized by hand should never get silently renamed."""
+    with _lock, _connection() as conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO created_folders (path) VALUES (?)",
+            (_normcase(path),),
+        )
+
+
+def is_app_created_folder(path):
+    with _lock, _connection() as conn:
+        row = conn.execute(
+            "SELECT 1 FROM created_folders WHERE path = ?", (_normcase(path),)
+        ).fetchone()
+    return row is not None
+
+
+def _normcase(path):
+    return os.path.normcase(os.path.normpath(path))
 
 
 def upsert(path, size, mtime, file_hash):

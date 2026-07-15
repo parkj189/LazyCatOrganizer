@@ -1,6 +1,7 @@
 import queue
 import threading
 
+from organizer import index_db
 from organizer.config import ROOT_FOLDERS
 from organizer.classifier import classify
 from organizer.duplicates import find_duplicate
@@ -66,6 +67,13 @@ class Pipeline:
             }
         else:
             suggestion = classify(summary, existing_folders)
+            # A folder rename is only ever offered for folders LazyOrganizer
+            # itself created earlier - never one the user already had, even
+            # if the AI thinks a better name is now obvious.
+            if suggestion.get("rename_folder_to") and not index_db.is_app_created_folder(
+                suggestion.get("target_folder")
+            ):
+                suggestion["rename_folder_to"] = ""
 
         self.result_queue.put(
             {

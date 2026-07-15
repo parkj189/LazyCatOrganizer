@@ -1,10 +1,11 @@
 import os
 import queue
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox
 
-from organizer import actions, history, index_db
+from organizer import actions, history, index_db, scan_state
 from organizer.config import ROOT_FOLDERS, WATCH_FOLDER
 from organizer.logging_setup import get_logger
 from organizer.pipeline import Pipeline
@@ -87,7 +88,17 @@ class App:
 
     def _run_watcher(self):
         try:
-            start_watching(WATCH_FOLDER, on_file_ready=self.pipeline.submit)
+            # Only the startup scan (not the live watcher) needs a cutoff -
+            # it decides which already-sitting files count as "arrived since
+            # I was last running" versus "has been here for years." None
+            # (first run ever) means don't retroactively sweep in anything.
+            cutoff = scan_state.get_last_scan_time()
+            if cutoff is None:
+                cutoff = time.time()
+            scan_state.set_last_scan_time(time.time())
+            start_watching(
+                WATCH_FOLDER, on_file_ready=self.pipeline.submit, scan_newer_than=cutoff
+            )
         except Exception:
             logger.exception(f"Watcher thread crashed for folder: {WATCH_FOLDER}")
 
@@ -138,8 +149,20 @@ class App:
                 self._apply_decision(proposal, decision)
             self._maybe_show_next()
 
+        # How many files "Approve All as Suggested" would actually touch -
+        # this proposal plus every queued one except ask_user suggestions,
+        # which stay queued for individual review either way. Shown to the
+        # user in a confirmation prompt before that button can do anything,
+        # so one click can never silently apply to a huge, unreviewed batch.
+        bulk_eligible_count = 1 + sum(
+            1 for p in self._pending_proposals if p["suggestion"].get("action") != "ask_user"
+        )
         show_confirm_dialog(
-            self.root, proposal, on_done, pending_count=len(self._pending_proposals)
+            self.root,
+            proposal,
+            on_done,
+            pending_count=len(self._pending_proposals),
+            bulk_eligible_count=bulk_eligible_count,
         )
 
     def _apply_decision(self, proposal, decision):

@@ -104,13 +104,19 @@ class DownloadHandler(FileSystemEventHandler):
         self._handle_ready_path(event.dest_path)
 
 
-def scan_existing_files(folder_path, on_file_ready):
-    """Submit any files already sitting in folder_path (non-recursive,
-    matching the live watcher's scope) the same way a live download event
-    would be. Recovers two cases the live watcher alone can't: a file that
-    arrived while the app wasn't running at all, and a file whose approval
-    was still pending when the app was last closed - either way, it's still
-    sitting here un-moved."""
+def scan_existing_files(folder_path, on_file_ready, newer_than=None):
+    """Submit files already sitting in folder_path (non-recursive, matching
+    the live watcher's scope) the same way a live download event would be.
+    Recovers two cases the live watcher alone can't: a file that arrived
+    while the app wasn't running at all, and a file whose approval was
+    still pending when the app was last closed - either way, it's still
+    sitting here un-moved.
+
+    `newer_than`, if given (epoch seconds), skips any file whose last-modified
+    time is at or before it - so files that have been sitting in the folder
+    since long before this run (or long before LazyOrganizer ever ran at
+    all) are never swept in and treated as if they were fresh downloads;
+    only genuinely new arrivals since the last time this ran are."""
     try:
         entries = os.scandir(folder_path)
     except OSError as exc:
@@ -121,6 +127,8 @@ def scan_existing_files(folder_path, on_file_ready):
             try:
                 if not entry.is_file(follow_symlinks=False):
                     continue
+                if newer_than is not None and entry.stat().st_mtime <= newer_than:
+                    continue
             except OSError:
                 continue
             if is_temp_file(entry.path):
@@ -130,7 +138,7 @@ def scan_existing_files(folder_path, on_file_ready):
             ).start()
 
 
-def start_watching(folder_path, on_file_ready):
+def start_watching(folder_path, on_file_ready, scan_newer_than=None):
     handler = DownloadHandler(on_file_ready)
     observer = Observer()
     observer.schedule(handler, folder_path, recursive=False)
@@ -140,7 +148,7 @@ def start_watching(folder_path, on_file_ready):
     # Live watching is already active before this snapshot runs, so at worst
     # a file arriving in this exact instant is seen by both paths - _claim()
     # in _wait_and_ready ensures it's only ever submitted once either way.
-    scan_existing_files(folder_path, on_file_ready)
+    scan_existing_files(folder_path, on_file_ready, newer_than=scan_newer_than)
 
     try:
         while True:
