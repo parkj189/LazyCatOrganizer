@@ -3,13 +3,17 @@ import tkinter as tk
 from tkinter import ttk
 
 from organizer import actions, history
+from organizer.logging_setup import get_logger
 from ui import theme
+
+logger = get_logger(__name__)
 
 _ACTION_LABELS = {
     "moved": "Moved",
     "deleted": "Deleted",
     "skipped": "Skipped",
     "undo": "Undone",
+    "failed": "Failed",
 }
 
 
@@ -58,6 +62,9 @@ def open_history_window(parent):
     undo_button = ttk.Button(footer, text="Undo Last Move", style="Secondary.TButton")
     undo_button.pack(side="right")
 
+    error_var = tk.StringVar()
+    ttk.Label(body, textvariable=error_var, style="Error.TLabel").pack(anchor="w", pady=(6, 0))
+
     def refresh():
         tree.delete(*tree.get_children())
         for entry in history.read_recent():
@@ -86,7 +93,13 @@ def open_history_window(parent):
         entry = history.last_undoable_entry()
         if not entry:
             return
-        restored_path = actions.undo_move(entry["original_path"], entry["destination"])
+        error_var.set("")
+        try:
+            restored_path = actions.undo_move(entry["original_path"], entry["destination"])
+        except Exception as exc:
+            logger.error(f"Undo failed for {entry['original_path']}: {exc}")
+            error_var.set(f"Undo failed: {exc}")
+            return
         history.record(
             {
                 "original_path": entry["destination"],

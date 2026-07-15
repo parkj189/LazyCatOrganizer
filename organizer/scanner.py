@@ -1,5 +1,9 @@
 import os
 
+from organizer.logging_setup import get_logger
+
+logger = get_logger(__name__)
+
 MAX_DEPTH = 3
 MAX_FOLDERS = 500
 JUNK_DIR_NAMES = {
@@ -38,16 +42,16 @@ def scan_candidate_folders(root_folders):
     candidates = []
     for root in root_folders:
         if not os.path.isdir(root):
-            print(f"[LazyOrganizer] Warning: ROOT_FOLDERS entry not found, skipping: {root}")
+            logger.warning(f"ROOT_FOLDERS entry not found, skipping: {root}")
             continue
         if root not in candidates:
             candidates.append(root)
         _walk(root, 0, candidates)
 
     if len(candidates) > MAX_FOLDERS:
-        print(
-            f"[LazyOrganizer] {len(candidates)} folders found, only using the "
-            f"first {MAX_FOLDERS} (increase organizer/scanner.py MAX_FOLDERS if needed)"
+        logger.info(
+            f"{len(candidates)} folders found, only using the first "
+            f"{MAX_FOLDERS} (increase organizer/scanner.py MAX_FOLDERS if needed)"
         )
         candidates = candidates[:MAX_FOLDERS]
 

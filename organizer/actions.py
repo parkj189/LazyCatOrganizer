@@ -4,6 +4,10 @@ import subprocess
 
 from send2trash import send2trash
 
+from organizer.logging_setup import get_logger
+
+logger = get_logger(__name__)
+
 
 def trash(path):
     send2trash(path)
@@ -56,23 +60,32 @@ def execute(original_path, action, target_folder=None, filename=None, rename_tar
     has confirmed it in the UI - nothing here runs autonomously.
     `target_folder` is an absolute path (existing or to be created).
     `rename_target_to`, if given, renames target_folder (must already exist)
-    to this new name before the file is moved into it."""
+    to this new name before the file is moved into it.
+
+    Never raises for expected filesystem failures (locked file, illegal
+    name, missing folder, ...) - returns {"status": "failed", "error": ...}
+    instead, so the caller can always log/record what happened rather than
+    losing the attempt entirely to an uncaught exception."""
     if action == "skip":
         return {"status": "skipped", "destination": None}
 
-    if action == "delete":
-        trash(original_path)
-        return {"status": "deleted", "destination": None}
+    try:
+        if action == "delete":
+            trash(original_path)
+            return {"status": "deleted", "destination": None}
 
-    if action == "move":
-        if rename_target_to and os.path.isdir(target_folder):
-            target_folder = rename_folder(target_folder, rename_target_to)
-        os.makedirs(target_folder, exist_ok=True)
-        dest_path = _resolve_conflict(os.path.join(target_folder, filename))
-        shutil.move(original_path, dest_path)
-        return {"status": "moved", "destination": dest_path}
+        if action == "move":
+            if rename_target_to and os.path.isdir(target_folder):
+                target_folder = rename_folder(target_folder, rename_target_to)
+            os.makedirs(target_folder, exist_ok=True)
+            dest_path = _resolve_conflict(os.path.join(target_folder, filename))
+            shutil.move(original_path, dest_path)
+            return {"status": "moved", "destination": dest_path}
 
-    raise ValueError(f"Unknown action: {action}")
+        raise ValueError(f"Unknown action: {action}")
+    except Exception as exc:
+        logger.error(f"Failed to {action} {original_path}: {exc}")
+        return {"status": "failed", "error": str(exc), "destination": None}
 
 
 def undo_move(original_path, destination_path):

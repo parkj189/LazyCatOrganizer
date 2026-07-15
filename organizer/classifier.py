@@ -1,6 +1,10 @@
+import anthropic
 from anthropic import Anthropic
 
 from organizer.config import ANTHROPIC_API_KEY, CLAUDE_MODEL
+from organizer.logging_setup import get_logger
+
+logger = get_logger(__name__)
 
 _client = None
 
@@ -96,12 +100,25 @@ SYSTEM_PROMPT = (
 )
 
 
+def _fallback_suggestion(file_summary, reason):
+    return {
+        "action": "ask_user",
+        "target_folder": "",
+        "suggested_filename": file_summary["name"],
+        "reason": reason,
+        "rename_folder_to": "",
+    }
+
+
 def classify(file_summary, existing_folders):
     """Ask Claude how to place a downloaded file. Returns a suggestion dict;
     never executes anything itself - the caller/UI decides what to do with it.
+    Never raises - any API failure degrades to an 'ask_user' suggestion that
+    explains what went wrong, so one bad request never silently drops a file
+    from the pipeline.
     """
     folder_list = "\n".join(existing_folders) if existing_folders else "(none found)"
-    prompt = (
+    prompt_text = (
         f"File: {file_summary['name']}\n"
         f"Extension: {file_summary['ext']}\n"
         f"Size: {file_summary['size']} bytes\n"
@@ -109,23 +126,53 @@ def classify(file_summary, existing_folders):
         f"Content preview:\n{file_summary['preview']}"
     )
 
-    response = _get_client().messages.create(
-        model=CLAUDE_MODEL,
-        max_tokens=1024,
-        system=SYSTEM_PROMPT,
-        tools=[SUGGESTION_TOOL],
-        tool_choice={"type": "tool", "name": "suggest_placement"},
-        messages=[{"role": "user", "content": prompt}],
-    )
+    if file_summary.get("image_base64"):
+        content = [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": file_summary["image_media_type"],
+                    "data": file_summary["image_base64"],
+                },
+            },
+            {"type": "text", "text": prompt_text},
+        ]
+    else:
+        content = prompt_text
+
+    try:
+        response = _get_client().messages.create(
+            model=CLAUDE_MODEL,
+            max_tokens=1024,
+            system=SYSTEM_PROMPT,
+            tools=[SUGGESTION_TOOL],
+            tool_choice={"type": "tool", "name": "suggest_placement"},
+            messages=[{"role": "user", "content": content}],
+        )
+    except anthropic.AuthenticationError as exc:
+        logger.error(f"Claude API auth failed for {file_summary['name']}: {exc}")
+        return _fallback_suggestion(
+            file_summary, "AI classification failed: invalid or missing ANTHROPIC_API_KEY."
+        )
+    except anthropic.RateLimitError as exc:
+        logger.warning(f"Claude API rate limited for {file_summary['name']}: {exc}")
+        return _fallback_suggestion(
+            file_summary, "AI classification failed: rate limited, try again shortly."
+        )
+    except (anthropic.APIConnectionError, anthropic.APITimeoutError) as exc:
+        logger.warning(f"Claude API connection issue for {file_summary['name']}: {exc}")
+        return _fallback_suggestion(
+            file_summary, "AI classification failed: network/connection error."
+        )
+    except anthropic.AnthropicError as exc:
+        logger.error(f"Claude API call failed for {file_summary['name']}: {exc}")
+        return _fallback_suggestion(
+            file_summary, f"AI classification failed ({type(exc).__name__})."
+        )
 
     for block in response.content:
         if block.type == "tool_use":
             return block.input
 
-    return {
-        "action": "ask_user",
-        "target_folder": "",
-        "suggested_filename": file_summary["name"],
-        "reason": "AI did not return a suggestion.",
-        "rename_folder_to": "",
-    }
+    return _fallback_suggestion(file_summary, "AI did not return a suggestion.")

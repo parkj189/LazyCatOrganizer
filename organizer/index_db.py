@@ -13,6 +13,9 @@ import sqlite3
 import threading
 
 from organizer.config import LOG_DIR
+from organizer.logging_setup import get_logger
+
+logger = get_logger(__name__)
 
 DB_PATH = os.path.join(LOG_DIR, "file_index.db")
 
@@ -106,14 +109,26 @@ def find_duplicate_groups():
 
 
 def _iter_indexable_files(root_folders):
-    scanned = 0
+    """Yields indexable file paths under each root, giving every root an
+    equal share of MAX_INDEXED_FILES rather than letting an early, large
+    root silently consume the whole global budget and starve later ones."""
+    if not root_folders:
+        return
+    per_root_budget = max(1, MAX_INDEXED_FILES // len(root_folders))
     for root in root_folders:
         if not os.path.isdir(root):
             continue
+        scanned = 0
         stack = [root]
         while stack:
-            if scanned >= MAX_INDEXED_FILES:
-                return
+            if scanned >= per_root_budget:
+                logger.info(
+                    f"{root}: reached the per-root indexing limit "
+                    f"({per_root_budget} files) - some files under it may not "
+                    f"be indexed (increase organizer/index_db.py "
+                    f"MAX_INDEXED_FILES if needed)"
+                )
+                break
             current = stack.pop()
             try:
                 entries = os.scandir(current)
@@ -121,8 +136,8 @@ def _iter_indexable_files(root_folders):
                 continue
             with entries:
                 for entry in entries:
-                    if scanned >= MAX_INDEXED_FILES:
-                        return
+                    if scanned >= per_root_budget:
+                        break
                     if entry.name.startswith(".") or entry.name in JUNK_DIR_NAMES:
                         continue
                     try:
@@ -142,7 +157,9 @@ def rebuild_index(root_folders, on_progress=None):
     downloaded long before LazyOrganizer was watching) end up known too.
     Cheap to call again later - unchanged files are skipped using their
     size+mtime as a fingerprint, so only new/changed files get re-hashed.
-    Returns the number of files (re)hashed."""
+    on_progress(seen_count), if given, is called once per file *seen*
+    (not just re-hashed) so a rescan where nothing changed still reports
+    live progress. Returns the number of files (re)hashed."""
     with _lock, _connection() as conn:
         known = {
             path: (size, mtime)
@@ -150,9 +167,14 @@ def rebuild_index(root_folders, on_progress=None):
         }
 
     seen_paths = set()
+    seen_count = 0
     rehashed = 0
     for path in _iter_indexable_files(root_folders):
         seen_paths.add(path)
+        seen_count += 1
+        if on_progress:
+            on_progress(seen_count)
+
         try:
             stat = os.stat(path)
         except OSError:
@@ -167,8 +189,6 @@ def rebuild_index(root_folders, on_progress=None):
             continue
         upsert(path, stat.st_size, stat.st_mtime, file_hash)
         rehashed += 1
-        if on_progress:
-            on_progress(rehashed)
 
     stale = [p for p in known if p not in seen_paths and not os.path.exists(p)]
     if stale:

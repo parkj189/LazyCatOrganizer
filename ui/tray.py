@@ -3,12 +3,15 @@ import threading
 import pystray
 from PIL import Image, ImageDraw
 
+from ui import theme
 
-def _make_icon_image():
+
+def _make_icon_image(paused=False):
     size = 64
     image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=(59, 111, 237, 255))
+    fill = theme.ACCENT_MUTED if paused else theme.ACCENT
+    draw.rounded_rectangle((4, 4, size - 4, size - 4), radius=14, fill=fill)
     draw.text((16, 20), "LO", fill="white")
     return image
 
@@ -42,6 +45,8 @@ class Tray:
     def _toggle_pause(self, icon, item):
         self._paused = not self._paused
         self.event_queue.put({"type": "toggle_pause", "paused": self._paused})
+        icon.icon = _make_icon_image(self._paused)
+        icon.title = "LazyOrganizer (Paused)" if self._paused else "LazyOrganizer"
         icon.update_menu()
 
     def _open_history(self, icon, item):

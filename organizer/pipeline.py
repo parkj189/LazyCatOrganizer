@@ -5,7 +5,10 @@ from organizer.config import ROOT_FOLDERS
 from organizer.classifier import classify
 from organizer.duplicates import find_duplicate
 from organizer.extractor import extract_summary
+from organizer.logging_setup import get_logger
 from organizer.scanner import scan_candidate_folders
+
+logger = get_logger(__name__)
 
 
 class Pipeline:
@@ -42,6 +45,7 @@ class Pipeline:
             try:
                 self._process(file_path)
             except Exception as exc:
+                logger.exception(f"Failed to process {file_path}")
                 self.result_queue.put(
                     {"type": "error", "file_path": file_path, "error": str(exc)}
                 )

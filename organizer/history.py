@@ -3,6 +3,9 @@ import os
 from datetime import datetime, timezone
 
 from organizer.config import LOG_DIR, LOG_FILE
+from organizer.logging_setup import get_logger
+
+logger = get_logger(__name__)
 
 
 def record(entry):
@@ -20,7 +23,14 @@ def read_recent(limit=50):
         return []
     with open(LOG_FILE, "r", encoding="utf-8") as f:
         lines = f.readlines()[-limit:]
-    entries = [json.loads(line) for line in lines if line.strip()]
+    entries = []
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            entries.append(json.loads(line))
+        except json.JSONDecodeError:
+            logger.warning(f"Skipping corrupted history line: {line[:80]!r}")
     entries.reverse()
     return entries
 

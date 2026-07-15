@@ -5,7 +5,10 @@ from tkinter import ttk
 
 from organizer import actions, index_db
 from organizer.config import ROOT_FOLDERS
+from organizer.logging_setup import get_logger
 from ui import theme
+
+logger = get_logger(__name__)
 
 
 def _format_size(num_bytes):
@@ -38,7 +41,15 @@ def open_duplicates_window(parent):
     rescan_button.pack(side="right")
 
     status_var = tk.StringVar(value="Scanning your folders for duplicates...")
-    ttk.Label(body, textvariable=status_var, style="Muted.TLabel").pack(anchor="w", pady=(2, 12))
+    status_label = ttk.Label(body, textvariable=status_var, style="Muted.TLabel")
+    status_label.pack(anchor="w", pady=(2, 12))
+
+    def set_status(text, is_error=False):
+        status_var.set(text)
+        status_label.configure(style="Error.TLabel" if is_error else "Muted.TLabel")
+
+    def _safe_after(fn):
+        win.after(0, lambda: fn() if win.winfo_exists() else None)
 
     list_container = ttk.Frame(body, style="Surface.TFrame")
     list_container.pack(fill="both", expand=True)
@@ -70,13 +81,18 @@ def open_duplicates_window(parent):
         except tk.TclError:
             pass
 
-    # Only steal the global mousewheel binding while the pointer is
-    # actually over this canvas, so other windows keep scrolling normally.
-    canvas.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", on_mousewheel))
-    canvas.bind("<Leave>", unbind_wheel)
+    # Bound on the whole window (not just the canvas) - binding on the
+    # canvas alone means moving onto any child row widget fires <Leave> on
+    # the canvas (children aren't the canvas), unbinding scroll the instant
+    # the pointer is over actual list content. Only steal the global
+    # mousewheel binding while the pointer is inside this window at all, so
+    # other windows keep scrolling normally.
+    win.bind("<Enter>", lambda _e: canvas.bind_all("<MouseWheel>", on_mousewheel))
+    win.bind("<Leave>", unbind_wheel)
     win.protocol("WM_DELETE_WINDOW", lambda: (unbind_wheel(), win.destroy()))
 
     def render_groups(groups):
+        scroll_pos = canvas.yview()[0]
         for child in rows_frame.winfo_children():
             child.destroy()
 
@@ -109,6 +125,10 @@ def open_duplicates_window(parent):
 
             ttk.Separator(rows_frame).pack(fill="x", pady=8)
 
+        rows_frame.update_idletasks()
+        canvas.configure(scrollregion=canvas.bbox("all"))
+        canvas.yview_moveto(scroll_pos)
+
     def _build_row(group_frame, path, file_hash):
         row = ttk.Frame(group_frame, style="Surface.TFrame")
         row.pack(fill="x", anchor="w", pady=(4, 0))
@@ -119,7 +139,12 @@ def open_duplicates_window(parent):
         button_row.pack(side="right")
 
         def delete_this():
-            actions.trash(path)
+            try:
+                actions.trash(path)
+            except Exception as exc:
+                logger.error(f"Failed to delete {path}: {exc}")
+                set_status(f"Couldn't delete {os.path.basename(path)}: {exc}", is_error=True)
+                return
             index_db.remove(path)
             groups = index_db.find_duplicate_groups()
             finish(groups)
@@ -147,20 +172,40 @@ def open_duplicates_window(parent):
     def finish(groups):
         total = sum(len(paths) for paths in groups.values())
         if groups:
-            status_var.set(f"Found {len(groups)} set(s) of duplicates, {total} files total.")
+            set_status(f"Found {len(groups)} set(s) of duplicates, {total} files total.")
         else:
-            status_var.set("No duplicates found.")
+            set_status("No duplicates found.")
         render_groups(groups)
+        rescan_button.state(["!disabled"])
+
+    def scan_failed(error_message):
+        set_status(f"Scan failed: {error_message}", is_error=True)
         rescan_button.state(["!disabled"])
 
     def rescan():
         rescan_button.state(["disabled"])
-        status_var.set("Scanning your folders for duplicates...")
+        set_status("Scanning your folders for duplicates...")
 
         def work():
-            index_db.rebuild_index(ROOT_FOLDERS)
-            groups = index_db.find_duplicate_groups()
-            win.after(0, lambda: finish(groups))
+            def on_progress(seen_count):
+                # Throttled - firing a Tk update per file would flood the
+                # event queue on a large library.
+                if seen_count % 200 == 0:
+                    _safe_after(lambda: set_status(f"Scanning... {seen_count:,} files checked so far"))
+
+            try:
+                index_db.rebuild_index(ROOT_FOLDERS, on_progress=on_progress)
+                groups = index_db.find_duplicate_groups()
+            except Exception as exc:
+                # Log here, inside the except block, while the traceback is
+                # still live - `exc` itself can't be captured by the lambda
+                # below (Python clears it the moment this block exits), so
+                # the message is pulled out into a plain str first.
+                logger.exception("Duplicate scan failed")
+                error_message = str(exc)
+                _safe_after(lambda: scan_failed(error_message))
+                return
+            _safe_after(lambda: finish(groups))
 
         threading.Thread(target=work, daemon=True).start()
 

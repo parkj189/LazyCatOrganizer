@@ -5,3 +5,6 @@ python-dotenv
 pystray
 pillow
 pypdf
+python-docx
+openpyxl
+python-pptx

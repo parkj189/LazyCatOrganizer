@@ -15,6 +15,7 @@ TEXT_MUTED = "#6b7280"
 ACCENT = "#3b6fed"
 ACCENT_HOVER = "#2f5bd1"
 ACCENT_SOFT = "#eaf0ff"
+ACCENT_MUTED = "#a7b0c2"  # desaturated accent - tray icon while paused
 
 DANGER = "#e5484d"
 DANGER_SOFT = "#fdecec"

@@ -5,6 +5,13 @@ from tkinter import ttk
 from organizer import actions
 from ui import theme
 
+_ILLEGAL_NAME_CHARS = set('<>:"|?*')
+_RESERVED_NAMES = (
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+
 
 def _format_size(num_bytes):
     size = float(num_bytes)
@@ -13,6 +20,19 @@ def _format_size(num_bytes):
             return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
         size /= 1024
     return f"{size:.1f} TB"
+
+
+def _illegal_name_reason(segment):
+    """Checks ONE path segment (no separators) for Windows-illegal
+    characters, reserved device names, or a trailing dot/space. Returns a
+    human-readable reason it's invalid, or None if it's fine."""
+    if any(ch in _ILLEGAL_NAME_CHARS for ch in segment):
+        return 'can\'t contain any of: < > : " | ? *'
+    if segment != segment.rstrip(" ."):
+        return "can't end with a space or a period"
+    if segment.split(".", 1)[0].upper() in _RESERVED_NAMES:
+        return f'"{segment}" is a reserved Windows name'
+    return None
 
 
 def _normalize_new_folder_path(raw):
@@ -78,15 +98,26 @@ def _build_folder_picker(container, candidates, initial_value=""):
     return value_var
 
 
-def show_confirm_dialog(parent, proposal, on_done):
+def _normcase_path(path):
+    return os.path.normcase(os.path.normpath(path)) if path else ""
+
+
+def show_confirm_dialog(parent, proposal, on_done, pending_count=0):
     """Show a popup asking the user to approve/edit the AI's suggestion for
     one downloaded file. Calls on_done(decision) exactly once, where decision
     is {"action": "move"|"delete"|"skip", "target_folder": str, "filename": str,
     "rename_target_to": str|None} (target_folder/filename only present for
-    "move"). The destination, the folder rename, and the file name are three
-    independent choices - approving one doesn't require accepting the others.
-    Nothing is moved, created, renamed, or deleted until the user clicks
-    Approve."""
+    "move"), or {"action": "_bulk_approve_suggested"} if the user clicked
+    "Approve All as Suggested" - the caller is responsible for applying that
+    to every other pending proposal as well as this one. The destination,
+    the folder rename, and the file name are three independent choices -
+    approving one doesn't require accepting the others. Nothing is moved,
+    created, renamed, or deleted until the user clicks Approve.
+
+    `pending_count` is how many *other* proposals are already queued behind
+    this one, purely for the "N more waiting" indicator / bulk-approve
+    button - it has no effect on this dialog's own decision.
+    """
     summary = proposal["summary"]
     suggestion = proposal["suggestion"]
     existing_folders = proposal["existing_folders"]
@@ -108,18 +139,57 @@ def show_confirm_dialog(parent, proposal, on_done):
         body,
         text=f"{_format_size(summary['size'])}  ·  {summary['ext'] or 'no extension'}",
         style="Muted.TLabel",
-    ).pack(anchor="w", pady=(2, 12))
+    ).pack(anchor="w", pady=(2, 0))
+    if pending_count > 0:
+        waiting_word = "file is" if pending_count == 1 else "files are"
+        ttk.Label(
+            body, text=f"{pending_count} more {waiting_word} waiting", style="Muted.TLabel"
+        ).pack(anchor="w", pady=(2, 0))
+    ttk.Frame(body, height=10).pack()
 
-    # -- duplicate / AI reasoning banner --------------------------------
+    ai_action = suggestion.get("action")
+    suggested_action = ai_action
+    suggested_target = suggestion.get("target_folder") or ""
+    rename_suggestion = (suggestion.get("rename_folder_to") or "").strip()
+
+    # Match the AI's suggested existing folder against what was actually
+    # scanned, normalizing case/trailing-slash drift so a near-miss doesn't
+    # silently fall back to an arbitrary unrelated folder while still
+    # claiming to be the AI's pick. If nothing matches, don't fake a
+    # selection - reinterpret as a new-folder suggestion (or, if the AI gave
+    # us no target at all, as "not confident") so the pre-select logic below
+    # does the right thing on its own.
+    existing_by_normcase = {_normcase_path(f): f for f in existing_folders}
+    existing_initial = ""
+    folder_not_found_note = ""
+    if suggested_action == "move_existing":
+        matched = existing_by_normcase.get(_normcase_path(suggested_target)) if suggested_target else None
+        if matched:
+            existing_initial = matched
+        elif suggested_target:
+            folder_not_found_note = (
+                "The AI's suggested folder wasn't found among your existing "
+                "folders - defaulting to creating it as new."
+            )
+            suggested_action = "new_folder"
+        else:
+            suggested_action = "ask_user"
+    if not existing_initial and existing_folders:
+        existing_initial = existing_folders[0]
+
+    if suggested_action == "new_folder" and suggested_target:
+        parent_initial = os.path.dirname(suggested_target)
+        new_name_initial = os.path.basename(suggested_target)
+    else:
+        parent_initial = existing_folders[0] if existing_folders else ""
+        new_name_initial = ""
+
+    # -- duplicate / AI reasoning / low-confidence banner -----------------
     if duplicate_of:
         banner = ttk.Frame(body, style="DangerBanner.TFrame", padding=10)
         banner.pack(fill="x", pady=(0, 12))
         ttk.Label(
-            banner,
-            text="Duplicate detected",
-            background=theme.DANGER_SOFT,
-            foreground="#8f2a2d",
-            font=theme.FONT_SECTION,
+            banner, text="Duplicate detected", style="DangerBanner.TLabel", font=theme.FONT_SECTION
         ).pack(anchor="w")
         ttk.Label(
             banner,
@@ -134,6 +204,36 @@ def show_confirm_dialog(parent, proposal, on_done):
             style="Secondary.TButton",
             command=lambda: actions.reveal_in_explorer(duplicate_of),
         ).pack(anchor="w")
+    elif ai_action == "ask_user":
+        banner = ttk.Frame(body, style="Banner.TFrame", padding=10)
+        banner.pack(fill="x", pady=(0, 12))
+        ttk.Label(
+            banner, text="AI isn't confident", style="Banner.TLabel", font=theme.FONT_SECTION
+        ).pack(anchor="w")
+        ttk.Label(
+            banner,
+            text=suggestion.get("reason", ""),
+            style="Banner.TLabel",
+            wraplength=400,
+            justify="left",
+        ).pack(anchor="w", pady=(2, 0))
+    elif folder_not_found_note:
+        banner = ttk.Frame(body, style="Banner.TFrame", padding=10)
+        banner.pack(fill="x", pady=(0, 12))
+        ttk.Label(
+            banner, text="Folder not found", style="Banner.TLabel", font=theme.FONT_SECTION
+        ).pack(anchor="w")
+        ttk.Label(
+            banner, text=folder_not_found_note, style="Banner.TLabel", wraplength=400, justify="left"
+        ).pack(anchor="w", pady=(2, 0))
+        if suggestion.get("reason"):
+            ttk.Label(
+                banner,
+                text=f"Original AI reasoning: {suggestion['reason']}",
+                style="Banner.TLabel",
+                wraplength=400,
+                justify="left",
+            ).pack(anchor="w", pady=(4, 0))
     else:
         banner = ttk.Frame(body, style="Surface.TFrame", padding=10)
         banner.pack(fill="x", pady=(0, 12))
@@ -142,7 +242,7 @@ def show_confirm_dialog(parent, proposal, on_done):
             text="AI suggestion",
             background=theme.SURFACE,
             foreground=theme.TEXT_MUTED,
-            font=(theme.FONT_FAMILY, 9, "bold"),
+            font=theme.FONT_SECTION,
         ).pack(anchor="w")
         ttk.Label(
             banner,
@@ -156,22 +256,6 @@ def show_confirm_dialog(parent, proposal, on_done):
     ttk.Label(body, text="DESTINATION", style="Muted.TLabel").pack(anchor="w", pady=(0, 4))
 
     action_var = tk.StringVar()
-
-    suggested_action = suggestion.get("action")
-    suggested_target = suggestion.get("target_folder") or ""
-    rename_suggestion = (suggestion.get("rename_folder_to") or "").strip()
-
-    existing_initial = (
-        suggested_target
-        if suggested_action == "move_existing" and suggested_target in existing_folders
-        else (existing_folders[0] if existing_folders else "")
-    )
-    if suggested_action == "new_folder" and suggested_target:
-        parent_initial = os.path.dirname(suggested_target)
-        new_name_initial = os.path.basename(suggested_target)
-    else:
-        parent_initial = existing_folders[0] if existing_folders else ""
-        new_name_initial = ""
 
     # -- move to existing folder ----------------------------------------
     ttk.Radiobutton(
@@ -259,9 +343,20 @@ def show_confirm_dialog(parent, proposal, on_done):
     def skip():
         finish({"action": "skip"})
 
+    def approve_all_suggested():
+        finish({"action": "_bulk_approve_suggested"})
+
     def approve():
         action = action_var.get()
         filename = filename_var.get().strip() or summary["name"]
+        if "/" in filename or "\\" in filename:
+            error_var.set("File name can't contain / or \\.")
+            return
+        name_problem = _illegal_name_reason(filename)
+        if name_problem:
+            error_var.set(f"File name {name_problem}.")
+            return
+
         if action == "existing":
             folder = existing_var.get().strip()
             if not folder or not os.path.isdir(folder):
@@ -271,6 +366,11 @@ def show_confirm_dialog(parent, proposal, on_done):
             if rename_to is None:
                 error_var.set("Folder rename can't contain / or \\ - just a plain name.")
                 return
+            if rename_to:
+                rename_problem = _illegal_name_reason(rename_to)
+                if rename_problem:
+                    error_var.set(f"Folder rename {rename_problem}.")
+                    return
             finish(
                 {
                     "action": "move",
@@ -288,6 +388,11 @@ def show_confirm_dialog(parent, proposal, on_done):
             if not relative:
                 error_var.set("Please enter a valid new folder name.")
                 return
+            for segment in relative.split(os.sep):
+                segment_problem = _illegal_name_reason(segment)
+                if segment_problem:
+                    error_var.set(f'Folder name "{segment}" {segment_problem}.')
+                    return
             finish(
                 {
                     "action": "move",
@@ -301,6 +406,13 @@ def show_confirm_dialog(parent, proposal, on_done):
             finish({"action": "skip"})
 
     button_frame = ttk.Frame(body)
+    if pending_count > 0:
+        ttk.Button(
+            button_frame,
+            text="Approve All as Suggested",
+            style="Secondary.TButton",
+            command=approve_all_suggested,
+        ).pack(side="left")
     ttk.Button(button_frame, text="Approve", style="Primary.TButton", command=approve).pack(
         side="right"
     )
@@ -312,4 +424,3 @@ def show_confirm_dialog(parent, proposal, on_done):
     win.protocol("WM_DELETE_WINDOW", skip)
     win.grab_set()
     win.lift()
-    win.focus_force()
