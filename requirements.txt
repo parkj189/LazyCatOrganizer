@@ -1,0 +1,7 @@
+watchdog
+anthropic
+send2trash
+python-dotenv
+pystray
+pillow
+pypdf
