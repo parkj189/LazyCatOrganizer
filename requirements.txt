@@ -2,6 +2,7 @@ watchdog
 anthropic
 send2trash
 python-dotenv
+pywebview
 pystray
 pillow
 pypdf

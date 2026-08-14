@@ -2,3 +2,6 @@ __pycache__/
 *.pyc
 .env
 organizer_log/
+
+node_modules/
+frontend/dist/

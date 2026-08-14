@@ -52,6 +52,11 @@ class Pipeline:
                 )
 
     def _process(self, file_path):
+        # Pushed before extraction begins (not just once classification
+        # finishes) so the panel can show a "thinking" state as soon as a
+        # file is detected, not only once a proposal is ready.
+        self.result_queue.put({"type": "processing_started", "file_path": file_path})
+
         summary = extract_summary(file_path)
         existing_folders = scan_candidate_folders(self.root_folders)
 
