@@ -19,7 +19,7 @@ logger = get_logger(__name__)
 PANEL_WIDTH = 320
 PANEL_HEIGHT = 480
 PANEL_MARGIN = 24
-DEV_SERVER_URL = "http://localhost:5173"
+DEV_SERVER_URL = "http://localhost:5175"
 
 # Maps what the AI suggested to the decision-action category actually taken,
 # so history can tell "user did what the AI said" apart from "user overrode
