@@ -1,105 +1,137 @@
-# Study Plan — Rebuilding LazyOrganizer as a Modern Desktop App
+# Study Plan — HTML, CSS, JavaScript, TypeScript, React
 
-This project (watcher → AI classifier → tray UI, see the original Python implementation
-in this repo) was originally built with AI assistance. This document is the learning
-roadmap for rebuilding it from scratch, solo, with a modern UI stack: a **Tauri**
-desktop shell talking to a **Python/FastAPI** backend over HTTP + WebSocket, instead
-of the original Tkinter/pystray UI.
+Goal: after this, you can open any file under `frontend/src/` and understand it
+without help, and extend it yourself. This plan teaches what's needed to read
+the code that **already exists** — not a hypothetical rebuild. (A previous
+version of this file described a Tauri/Rust/FastAPI/WebSocket architecture —
+that was never actually built and has been removed. The real architecture is
+`pywebview` + React, documented in `UI_PLAN.md` and `UI_IMPLEMENTATION_NOTES.md`.)
 
-Target architecture:
+Each section links one real, official, full course/reference, plus a table
+mapping each concept to the exact file and line where it's already used in
+this codebase.
 
-```
-[Tauri shell]  <- native window, tray icon, installer
-     |  HTTP / WebSocket (localhost)
-[Python backend]  <- FastAPI server, its own process
-     |- watcher (watchdog)       - detects new files in a folder
-     |- pipeline (queue/thread)  - orchestrates the steps below
-     |- extractor                - pulls preview text/image from a file
-     |- duplicate index (SQLite) - hash-based dedupe
-     |- classifier                - calls Claude API for a placement suggestion
-     `- actions                   - actually moves/deletes/renames on disk
-```
+---
 
-The frontend never touches files directly — it renders UI and talks to the backend
-over HTTP/WebSocket. That separation is the whole point of the rebuild.
+## 1. HTML — ~1 day
 
-## 1. Python backend fundamentals (recap / fill gaps)
+**Course:** [freeCodeCamp — Responsive Web Design](https://www.freecodecamp.org/learn/responsive-web-design-v9) (HTML modules only for now)
 
-- [ ] `watchdog` — filesystem event watching (`on_created` / `on_moved`), and why
-      downloads need a "wait until file size stops changing" step (browsers write
-      `.crdownload` / `.part` then rename on completion).
-- [ ] `threading` + `queue.Queue` — one thread watches files, another processes them,
-      so a slow classification call never blocks new-file detection.
-- [ ] `sqlite3` — a persistent duplicate-hash index (hash a file once, look it up
-      instantly afterward).
-- [ ] Calling an LLM API with **forced tool-use** — define a tool schema
-      (`action`, `target_folder`, `suggested_filename`, `reason`) and force the model
-      to call it, so the response is always structured/parseable, never free-text
-      you have to regex.
+You won't hand-write much raw HTML — JSX replaces most of it — but you need to
+read markup fluently: document structure, `div`/`span`/`button`/`input`/`img`,
+attributes, forms.
 
-## 2. FastAPI + uvicorn (new — this is the API layer)
+---
 
-- [ ] Path/body params, Pydantic models for request/response validation.
-- [ ] `@app.websocket` for push events (new-file proposals pushed to the frontend
-      instantly, instead of the frontend polling).
-- [ ] Running the server as a long-lived background process, independent of any
-      UI window being open.
-- [ ] Testing it standalone with curl / Postman / Bruno *before* any frontend
-      exists — the single most valuable habit for this build, since it decouples
-      "is my backend logic right" from "is my frontend right."
+## 2. CSS — ~2-3 days
 
-## 3. Tauri (v2) — the shell
+**Course:** the CSS half of the same [freeCodeCamp Responsive Web Design](https://www.freecodecamp.org/learn/responsive-web-design-v9) path.
 
-- [ ] Project layout: `src-tauri/` (Rust config + minimal glue code) vs. the
-      frontend folder (HTML/JS or React).
-- [ ] Just enough Rust to read/edit `tauri.conf.json` and a short `main.rs` —
-      this is mostly configuration, not general-purpose programming.
-- [ ] Tray icon API (`TrayIconBuilder`) and the "hide on close, don't quit"
-      pattern for a tray-only app.
-- [ ] The **sidecar** feature — how Tauri launches and manages an external binary
-      (the bundled Python server) alongside itself, and kills it on quit.
+Ground it against the real `frontend/src/App.css`:
 
-## 4. Frontend basics
+| Concept | Where |
+|---|---|
+| CSS custom properties (`--panel-width: 320px`, `var(--panel-width)`) | Lines 5-22 |
+| Flexbox (`display: flex; flex-direction: column`) | Line 27-28 |
+| Positioning (`position: relative`/`absolute`) | Lines 32, 46-47 |
+| `border-radius`, `box-shadow`, `overflow: hidden` | Panel shell styling |
 
-- [ ] Fetch/HTTP calls to the local API.
-- [ ] WebSocket client handling — reconciling pushed events into UI state.
-- [ ] Basic form validation (filename rules, folder picker).
-- [ ] CSS for a modern look — shadows, rounded corners, etc. (the thing the
-      original Tkinter/ttk UI explicitly couldn't do).
-- Plain HTML/JS/CSS is a legitimate starting point — nothing in this UI is
-  animation-heavy (forms, lists, a tray menu). Use React only if you want the
-  practice.
+There's a second, larger stylesheet worth reading once you're comfortable:
+`frontend/src/pages/window-pages.css` — styles the History and Duplicates
+windows, which are full-size table/list layouts rather than the small panel.
 
-## 5. PyInstaller (packaging — optional/deferred, see TEST_PLAN.md)
+---
 
-- [ ] `--onefile` vs. `--onedir` tradeoffs.
-- [ ] Hidden-import / `--collect-all` flags for libraries with dynamic imports
-      (`watchdog`, `pypdf`, `python-docx`, `openpyxl`, `python-pptx`) — expect to
-      iterate here, it rarely works on the first try.
-- Note: for a GitHub portfolio project, packaging is genuinely optional — most
-  reviewers read source code and a demo GIF rather than download and run an
-  unsigned `.exe`. Treat this as a bonus step, not a requirement.
+## 3. JavaScript fundamentals — ~1 week
 
-## Suggested build order
+**Course:** [MDN — JavaScript First Steps](https://developer.mozilla.org/en-US/docs/Learn/Getting_started_with_the_web/JavaScript_basics) → [JavaScript fundamentals module](https://developer.mozilla.org/en-US/curriculum/core/javascript-fundamentals/)
 
-1. **Backend first, no UI at all.** Recreate watcher -> pipeline -> classifier ->
-   actions as plain Python, run it from a terminal, confirm it actually organizes
-   files correctly. Fastest to debug without a frontend in the loop.
-2. **Wrap it in FastAPI.** Turn the working backend into API endpoints + a
-   WebSocket event stream. Verify entirely with curl/a WebSocket test tool.
-3. **Scaffold Tauri.** Get a tray icon and a hidden window showing data fetched
-   from the Phase 2 API.
-4. **Build the real UI** — confirm-dialog equivalent, history view, duplicates view.
-5. **(Optional) Package** with PyInstaller + Tauri's bundler into one installer.
+| Concept | Where it's used |
+|---|---|
+| `let`/`const`, arrow functions | Throughout |
+| Template literals | `` `Moved to ${basename(...)}` `` — `App.tsx` |
+| Array methods: `.map`, `.filter`, `.slice`, `.split`, `.join` | `pendingProposals.slice(1)`, `FolderPicker.tsx`'s `displayLabel()` |
+| Spread syntax | `[...prev, event]`, `new Set(prev).add(...)` |
+| `Set` object | `processingFiles` state — `App.tsx` |
+| Destructuring | Component props, e.g. `{ candidates, value, onChange }` — `FolderPicker.tsx` |
+| Optional chaining `?.` / nullish coalescing `??` | `transient?.message ?? null` |
+| Promises: `.then()` / `.finally()` | Every `window.pywebview.api.xxx()` call |
+| `Math.max()` | `FolderPicker.tsx`'s `displayLabel()` |
+| Regex basics | `path.split(/[\\/]+/)` — splitting a Windows path into segments |
 
-## Gotchas worth knowing up front
+Don't move on until you can explain every "where it's used" cell without
+looking anything up.
 
-- Two processes (Tauri + Python) means you need "only one instance running"
-  logic on both sides, not just one.
-- The backend/watcher must survive the window being closed — only quitting from
-  the tray should kill the Python process.
-- Let the Python server pick a free port and report it back, rather than
-  hardcoding one.
-- The frontend should retry its first API call rather than assume the backend
-  is already listening — a bundled Python exe cold-starts slower than running
-  `python.exe` directly.
+---
+
+## 4. TypeScript — ~2-3 days on top of JS
+
+**Reference:** [The official TypeScript Handbook](https://www.typescriptlang.org/docs/handbook/intro.html)
+
+Real patterns, all in `frontend/src/types.ts`:
+
+- `interface` for object shapes — `Suggestion`, `FileSummary`, `HistoryEntry`
+- Union types — `type SuggestionAction = "move_existing" | "new_folder" | "delete" | "ask_user"` (mirrors `organizer/classifier.py`'s tool schema exactly — comment says so)
+- **Discriminated unions** (the more advanced, genuinely important pattern here) — `type Decision = { action: "move"; target_folder: string; ... } | { action: "delete" } | { action: "skip" }`. TypeScript narrows which fields exist based on the `action` value — this is how the frontend mirrors `actions.execute()`'s contract.
+- `type BackendEvent = ProcessingStartedEvent | ProposalEvent | BackendErrorEvent` — another discriminated union, this one matching the three message shapes `organizer/pipeline.py` puts on `result_queue`
+- Optional properties (`?`) — `rename_folder_to?: string`
+- Generics — `useState<ProposalEvent[]>([])`
+- `import type { ... }` — type-only import, erased at build time
+
+---
+
+## 5. React — ~1 week
+
+**Course:** [react.dev official Learn](https://react.dev/learn)
+
+The five hooks actually used, and where:
+
+| Hook | Used for | Where |
+|---|---|---|
+| `useState` | Component-local state | `pendingProposals`, `processingFiles`, `paused` — `App.tsx` |
+| `useEffect` | Registering `window.onBackendEvent`; a cleanup timer | `App.tsx` lines 29-64 |
+| `useCallback` | Memoizing handlers passed down as props | `handleApprove`, `handleSkip` |
+| `useRef` | Holding a timer ID across renders | `transientTimer` — `App.tsx` line 58 |
+| `useMemo` | Recomputing a filtered list only when inputs change | `matches` — `FolderPicker.tsx` line 36 |
+
+Also study:
+- Props and typed prop interfaces — every component (`FolderPickerProps`, etc.)
+- Conditional rendering — `{status === "awaiting_review" && currentProposal && (<SuggestionCard .../>)}`
+- Controlled inputs — `value`/`onChange` in `FolderPicker`
+- Lists and `key` — `key={currentProposal.file_path}`
+- **Error boundaries** — `ErrorBoundary.tsx`. A real bug already hit this exactly: `window.pywebview.api` isn't guaranteed ready the instant a page loads, and an uncaught error there crashed the whole React tree with a blank screen and no message. `ErrorBoundary` is the fix — study why it exists before you remove or "simplify" it.
+- **Multi-page routing without a router library** — this project doesn't use React Router. `main.tsx` picks which component to mount based on the URL hash (`#history`, `#duplicates`, or none for the main panel), because `ui/app.py` opens three separate `pywebview` windows pointed at the same dev server with different hashes. Read `main.tsx` alongside `pages/HistoryWindowPage.tsx` and `pages/DuplicatesWindowPage.tsx` to see this pattern.
+
+---
+
+## 6. Capstone check
+
+Re-read `frontend/src/App.tsx` start to finish. Be able to explain, without
+looking anything up:
+
+1. Why `useEffect` registers `window.onBackendEvent` instead of just defining
+   it as a normal function
+2. What the `status` derivation logic (lines 136-145) does, and why it matches
+   the transition rule in `UI_PLAN.md` §3
+3. Why `handleApprove` uses `.finally(() => setActionInFlight(false))` instead
+   of setting it inside `.then()`
+4. Why `window.pywebview?.api` gets checked before use in `HistoryPanel`/
+   `DuplicatesWindowPage`, and what breaks if that check is removed (see
+   `UI_IMPLEMENTATION_NOTES.md` §4, bug #2)
+
+If you can answer all four, you're ready to extend this codebase yourself —
+resume `UI_PLAN.md`'s staged build order from wherever it's actually at
+(check `UI_IMPLEMENTATION_NOTES.md` §5 for current status first).
+
+---
+
+## Suggested pacing
+
+| Week | Focus |
+|---|---|
+| 1 | HTML + CSS (freeCodeCamp) |
+| 2 | JavaScript fundamentals (MDN) |
+| 3 | TypeScript (Handbook) + start React (react.dev) |
+| 4 | Finish React, do the capstone re-read |
+
+Adjust freely — the capstone check in §6 is the real gate, not the calendar.
