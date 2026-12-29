@@ -24,8 +24,8 @@ It is a native app, made with Python and Qt Quick. There is no browser or HTML i
 ## Using it
 
 The repository holds the source, so build the app first ([below](#working-on-it)). Then start `LazyCatOrganizer.exe` in
-`dist\LazyCatOrganizer`. The folder can live anywhere, but keep the exe and `_internal` together. The first time, the cat
-asks for two things:
+`dist\LazyCatOrganizer`. The folder can live anywhere without a semicolon in its path, but keep the exe and `_internal`
+together. The first time, the cat asks for two things:
 
 1. **Your folders**: the ones files may be sorted into, for example Documents and Pictures.
 2. **An Anthropic API key**, which you can create at <https://platform.claude.com/settings/keys>. It is kept in the
