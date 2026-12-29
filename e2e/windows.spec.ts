@@ -77,10 +77,10 @@ test('moving the panel, and starting again', async ({ world }) => {
   await first.hasSeen(['show'])
   await first.close()
 
-  // As it's started by Windows, it stays in the tray.
+  // As it's started by Windows, it stays in the tray. Being put away once tells the cat to rest.
   const second = await App.launch(world, '--quiet')
   await second.isIdle()
-  await second.hasSeen()
+  await second.hasSeen(['hide'])
   expect(await place(second)).toMatchObject({ x: x - 150, y: y - 50 })
   await second.clickTray()
   await second.hasSeen(['show'])

@@ -37,7 +37,8 @@ test('approving, undoing and choosing another folder', async ({ app }) => {
 
   await folder.click()
   await search.fill('i')
-  await expect(panel.getByRole('option')).toHaveCount(3) // Invoices, Trips and Finance
+  // Names that begin with it, then names that have it. Paths that have it come last, as the one of this test may.
+  await expect(panel.getByRole('option')).toContainText(['Invoices', 'Finance', 'Trips'])
   await search.press('ArrowDown')
   await expect(panel.getByRole('option').nth(1)).toHaveId((await search.getAttribute('aria-activedescendant'))!)
   await search.fill('nowhere')
