@@ -1,0 +1,12 @@
+-r requirements.txt
+
+# tests
+pytest
+pytest-xdist
+
+# packaging/LazyCatOrganizer.spec
+pyinstaller
+
+# tools/make_sprites.py
+numpy
+pillow
