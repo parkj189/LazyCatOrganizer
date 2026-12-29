@@ -1,4 +1,0 @@
-PySide6-Essentials~=6.12
-anthropic~=2.25
-pypdf~=7.4
-xxhash~=4.1

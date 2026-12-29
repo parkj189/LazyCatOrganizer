@@ -1,0 +1,41 @@
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  font-size: 13px;
+}
+.linked {
+  padding-right: 4px;
+}
+
+.plain {
+  background: var(--plain-fill);
+}
+.warn {
+  background: var(--warn-fill);
+}
+.bad {
+  background: var(--bad-fill);
+}
+
+.words {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+}
+.title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.text {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}

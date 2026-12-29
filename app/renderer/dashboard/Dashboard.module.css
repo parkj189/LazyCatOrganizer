@@ -1,0 +1,52 @@
+.dashboard {
+  display: flex;
+  height: 100%;
+}
+
+.nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 4px;
+  width: 196px;
+  padding: 14px 10px;
+}
+.nav button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 38px;
+  padding-left: 14px;
+  border-radius: var(--radius);
+}
+.nav i {
+  font: 16px var(--icons);
+}
+.nav button:hover,
+.current {
+  background: var(--hover);
+}
+.current {
+  font-weight: 600;
+}
+.current::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 3px;
+  height: 18px;
+  border-radius: 1.5px;
+  background: var(--accent);
+}
+
+.page {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  border: solid var(--line);
+  border-width: 1px 0 0 1px;
+  border-top-left-radius: 8px;
+  background: var(--card);
+  overflow: hidden;
+}

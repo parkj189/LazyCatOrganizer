@@ -1,0 +1,16 @@
+.setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: 100%;
+}
+.setup h2 {
+  font-size: 17px;
+  font-weight: 600;
+}
+.setup p {
+  flex: 1;
+  color: var(--faint);
+  font-size: 13px;
+  line-height: 1.5;
+}

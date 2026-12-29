@@ -1,0 +1,11 @@
+-r requirements.txt
+
+# tests
+pytest
+pytest-xdist
+
+# packaging/backend.spec
+pyinstaller
+
+# tools/make_sprites.py
+numpy

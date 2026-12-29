@@ -1,0 +1,35 @@
+{
+  "name": "lazycat-organizer",
+  "productName": "LazyCatOrganizer",
+  "version": "3.0.0",
+  "description": "A pixel cat that files your downloads",
+  "author": "parkj189",
+  "private": true,
+  "type": "module",
+  "main": "out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:windows": "electron-vite build && playwright test",
+    "test:backend": "cd backend && .venv\\Scripts\\python -m pytest -n 6",
+    "dist:backend": "backend\\.venv\\Scripts\\python -m PyInstaller --noconfirm --distpath build --workpath build/pyinstaller packaging/backend.spec",
+    "dist": "electron-vite build && npm run dist:backend && electron-builder --dir"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

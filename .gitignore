@@ -4,3 +4,8 @@ __pycache__/
 organizer_log/
 dist/
 build/
+.venv/
+node_modules/
+out/
+release/
+test-results/

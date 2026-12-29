@@ -1,0 +1,46 @@
+.all {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.title {
+  margin-bottom: 2px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.faint {
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.files {
+  flex: 1;
+  margin: 8px 0 10px -6px;
+  border-radius: 8px;
+}
+.files:focus-visible {
+  outline-offset: -2px;
+}
+.file {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 100%;
+  padding: 0 16px 0 6px;
+  font-size: 13px;
+}
+.file div {
+  flex: 1;
+  min-width: 0;
+}
+
+.answer {
+  display: flex;
+  gap: 8px;
+}
+.answer :first-child {
+  width: 96px;
+}
+.answer :last-child {
+  flex: 1;
+}

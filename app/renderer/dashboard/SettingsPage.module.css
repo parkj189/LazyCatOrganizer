@@ -1,0 +1,87 @@
+.settings {
+  height: 100%;
+  padding: 17px 15px 42px 23px;
+  overflow: hidden auto;
+  scroll-padding: 10px;
+  scrollbar-gutter: stable;
+}
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 760px;
+}
+.content h1 {
+  font-size: 24px;
+  font-weight: 600;
+}
+.content h2 {
+  margin-top: 16px;
+  font-weight: 600;
+}
+.content > button {
+  align-self: start;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 58px;
+  padding: 9px 13px 9px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.words {
+  flex: 1;
+  min-width: 0;
+  margin-right: 6px;
+}
+.words p {
+  margin-top: 2px;
+  color: var(--faint);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.themes {
+  width: 270px;
+}
+
+.key {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.key > span {
+  flex: 1;
+}
+.problem {
+  color: var(--bad);
+  font-size: 12px;
+}
+.connection {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--faint);
+  font-size: 13px;
+}
+.connection p {
+  flex: 1;
+  padding-left: 2px;
+}
+.good {
+  color: var(--good);
+}
+.bad {
+  color: var(--bad);
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 14px;
+  color: var(--faint);
+  font-size: 12px;
+}

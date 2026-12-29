@@ -1,0 +1,48 @@
+.room {
+  position: relative;
+  overflow: hidden;
+}
+.front {
+  position: absolute;
+  inset: auto 4px 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fbeed8;
+  font-size: 13px;
+  font-weight: 600;
+}
+.status {
+  flex: 1;
+}
+
+.controls {
+  display: flex;
+  flex: none;
+  height: 100%;
+}
+.controls button {
+  width: 28px;
+  height: 100%;
+  border-radius: var(--radius);
+  color: inherit;
+  font-size: 12px;
+}
+.controls button:hover {
+  background: #ffffff33;
+}
+.controls .undo {
+  width: 52px;
+  color: #ffd18a;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.card {
+  position: absolute;
+  inset: 156px 12px 12px;
+  padding: 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card);
+}

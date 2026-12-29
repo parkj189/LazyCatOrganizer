@@ -1,0 +1,74 @@
+.push,
+.link,
+.glyph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  border-radius: var(--radius);
+  white-space: nowrap;
+}
+
+.push[aria-disabled="true"],
+.link[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.push {
+  gap: 8px;
+  min-width: 76px;
+  height: 34px;
+  padding: 0 13px;
+  border: 1px solid var(--line);
+  background: var(--field);
+}
+.push:hover:not([aria-disabled="true"]) {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.push:active:not([aria-disabled="true"]) {
+  background-image: linear-gradient(var(--down), var(--down));
+}
+.push i {
+  font: 14px var(--icons);
+}
+
+.primary {
+  padding: 0 14px;
+  border: 0;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.primary:hover:not([aria-disabled="true"]) {
+  background: var(--accent-hover);
+}
+.primary:active:not([aria-disabled="true"]) {
+  background: var(--accent-down);
+}
+
+.link {
+  height: 26px;
+  padding: 0 6px;
+  color: var(--link);
+  font-size: 13px;
+  font-weight: 600;
+}
+.small {
+  height: 20px;
+  font-size: 12px;
+}
+
+.glyph {
+  width: 30px;
+  height: 28px;
+  color: var(--faint);
+  font: 14px var(--icons);
+}
+
+.link:hover:not([aria-disabled="true"]),
+.glyph:hover {
+  background: var(--hover);
+}
+.link:active:not([aria-disabled="true"]) {
+  background: var(--down);
+}

@@ -1,0 +1,27 @@
+.header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+.words {
+  flex: 1;
+  min-width: 0;
+}
+.name {
+  margin-bottom: 1px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.about {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  height: 18px;
+  color: var(--faint);
+  font-size: 12px;
+}
+.about button {
+  margin-right: -6px;
+}

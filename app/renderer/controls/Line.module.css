@@ -1,0 +1,25 @@
+.line {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.middle {
+  position: relative;
+  text-overflow: clip;
+}
+.whole {
+  opacity: 0;
+}
+.shown {
+  position: absolute;
+  left: 0;
+}
+
+/* From right to left the line ends on the left. */
+.start {
+  direction: rtl;
+  text-align: left;
+}

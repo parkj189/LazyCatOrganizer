@@ -1,0 +1,101 @@
+.duplicates {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 17px 24px 4px 23px;
+}
+.top h1 {
+  font-size: 24px;
+  font-weight: 600;
+}
+.top button {
+  margin: -1px 0;
+}
+.summary {
+  margin: 0 24px 12px 23px;
+  color: var(--faint);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.groups {
+  flex: 1;
+  padding: 2px 15px 14px 23px;
+  scrollbar-gutter: stable;
+}
+.group {
+  height: 100%;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 34px;
+  font-weight: 600;
+}
+.name :nth-child(2) {
+  flex: 1;
+}
+.faint {
+  flex: none;
+  color: var(--faint);
+  font-size: 12px;
+  font-weight: 400;
+}
+.copy {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  font-size: 13px;
+}
+.copy :nth-child(2) {
+  max-width: 42%;
+}
+.unwanted {
+  text-decoration: line-through;
+}
+.where {
+  flex: 1;
+  color: var(--faint);
+  font-size: 12px;
+}
+.stays {
+  color: var(--good);
+  font-size: 12px;
+}
+.show {
+  opacity: 0;
+}
+.copy:hover .show,
+.show:focus {
+  opacity: 1;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 62px;
+  padding: 0 24px 0 23px;
+  border-top: 1px solid var(--line);
+  background: var(--window);
+  font-size: 13px;
+}
+.bar p {
+  flex: 1;
+}
+.bar button {
+  font-size: 14px;
+}
+.bar button:not(:last-child) {
+  font-size: 13px;
+}

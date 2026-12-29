@@ -1,9 +1,9 @@
-"""Bakes every pixel of the mascot scene into lazycat/assets/.
+"""Bakes every pixel of the mascot scene into app/renderer/assets/, and the icon into app/icons/.
 
     python tools/make_sprites.py            # writes atlas.png, atlas.json, room_*.png, app.ico
     python tools/make_sprites.py --sheet x  # also writes contact sheets into folder x
 
-Needs Pillow and numpy. The app needs neither: it only reads what this writes.
+Needs Pillow and numpy. The app only reads what this writes.
 The drawing itself is in pixel_cat.py (the cat) and pixel_props.py (the rest).
 """
 
@@ -18,7 +18,9 @@ import pixel_cat as cat
 import pixel_props as props
 from pixel_canvas import Canvas, rgb
 
-ASSETS = Path(__file__).resolve().parent.parent / "lazycat" / "assets"
+APP = Path(__file__).resolve().parent.parent / "app"
+ASSETS = APP / "renderer" / "assets"
+ICON = APP / "icons" / "app.ico"
 ATLAS_WIDTH = 1024
 # Everything Windows asks for at 100 to 400 % scaling: 16 and up for the tray, 24 and up for
 # the taskbar, 32 and up for a window. A missing size is scaled from another one and looks soft.
@@ -133,7 +135,6 @@ def main():
     parser.add_argument("--sheet", type=Path, help="also write contact sheets into this folder")
     args = parser.parse_args()
 
-    ASSETS.mkdir(parents=True, exist_ok=True)
     atlas = Atlas()
     animations = {name: build() for name, build in cat.ANIMATIONS.items()}
     data = {"sprites": build_props(atlas), "cat": build_cat(atlas, animations)}
@@ -145,8 +146,7 @@ def main():
         props.room(palette).save(ASSETS / f"room_{name}.png", optimize=True)
 
     icons = [portrait(size) for size in ICON_SIZES]
-    icons[-1].save(ASSETS / "app.ico", sizes=[(s, s) for s in ICON_SIZES], append_images=icons[:-1])
-    icons[-1].save(ASSETS / "app.png", optimize=True)
+    icons[-1].save(ICON, sizes=[(s, s) for s in ICON_SIZES], append_images=icons[:-1])
     print(f"{len(atlas.images)} sprites, atlas {sheet.width}x{sheet.height}, "
           f"{(ASSETS / 'atlas.png').stat().st_size // 1024} KB")
 

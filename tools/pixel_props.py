@@ -7,7 +7,7 @@ from PIL import Image, ImageDraw
 
 from pixel_canvas import OUT, PINK, WHITE, Canvas, rgb, ring, shift
 
-# Keep these names in step with lazycat/core/filetypes.py.
+# Keep these names in step with backend/lazycat/core/filetypes.py and app/shared/protocol.ts.
 FILE_KINDS = {
     "pdf": ("PDF", "#dc4438"), "doc": ("DOC", "#2f6fd0"), "sheet": ("XLS", "#2b9457"),
     "slides": ("PPT", "#dd6226"), "image": ("IMG", "#8a56c9"), "archive": ("ZIP", "#c98f12"),

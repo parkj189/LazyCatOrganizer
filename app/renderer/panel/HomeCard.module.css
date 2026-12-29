@@ -1,0 +1,115 @@
+.home {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  height: 100%;
+}
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+/* Each is as wide as its words ask for, in proportion. */
+.links {
+  display: grid;
+  grid-template-columns: 85fr 152fr 90fr;
+  margin-bottom: -4px;
+}
+
+/* While a file is being looked at */
+.track {
+  position: relative;
+  flex: none;
+  height: 3px;
+  border-radius: 1.5px;
+  background: var(--line);
+  overflow: hidden;
+}
+.track::after {
+  content: "";
+  position: absolute;
+  left: 35%;
+  width: 30%;
+  height: 100%;
+  border-radius: 1.5px;
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .track::after {
+    animation: search 1.3s cubic-bezier(0.455, 0.03, 0.515, 0.955) infinite;
+  }
+}
+@keyframes search {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
+}
+.block {
+  flex: none;
+  border-radius: var(--radius);
+  background: var(--plain-fill);
+}
+
+.title {
+  font-weight: 600;
+}
+
+.recent {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: hidden auto;
+}
+.recent::-webkit-scrollbar {
+  width: 0;
+}
+.entry {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 9px;
+  height: 42px;
+  padding: 0 2px 0 4px;
+  border-radius: var(--radius);
+}
+.words {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+}
+.where,
+.when {
+  color: var(--faint);
+  font-size: 12px;
+}
+.when {
+  margin-right: 6px;
+}
+.entry:hover {
+  background: var(--hover);
+}
+.entry:hover .when,
+.entry:not(:hover) button {
+  display: none;
+}
+
+.nothing {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 20px;
+  text-align: center;
+}
+.nothing p {
+  color: var(--faint);
+  font-size: 13px;
+}

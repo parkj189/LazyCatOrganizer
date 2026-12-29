@@ -1,0 +1,90 @@
+.activity {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: 17px;
+}
+.activity h1 {
+  margin: 0 23px 12px;
+  font-size: 24px;
+  font-weight: 600;
+}
+.nothing {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--faint);
+}
+.list {
+  flex: 1;
+  container-type: inline-size;
+}
+
+.row {
+  height: 100%;
+  padding: 0 24px 0 23px;
+}
+.row:hover {
+  background: var(--hover);
+}
+.line::before {
+  content: "";
+  position: absolute;
+  inset: 0 24px auto 23px;
+  height: 1px;
+  background: var(--line);
+}
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  height: 100%;
+}
+.words {
+  flex: 1;
+  min-width: 0;
+}
+.what {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+.name {
+  font-weight: 600;
+}
+.where {
+  flex: 1 0 0;
+  color: var(--faint);
+  font-size: 13px;
+}
+.note {
+  color: var(--faint);
+  font-size: 12px;
+}
+.bad {
+  color: var(--bad);
+}
+.show {
+  opacity: 0;
+}
+.row:hover .show,
+.show:focus {
+  opacity: 1;
+}
+.when {
+  flex: none;
+  width: 96px;
+  color: var(--faint);
+  font-size: 12px;
+  text-align: right;
+}
+.undo {
+  flex: none;
+  width: 64px;
+}
+.undo button {
+  min-width: 64px;
+  height: 28px;
+}

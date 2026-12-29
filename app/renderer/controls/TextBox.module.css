@@ -1,0 +1,47 @@
+.box {
+  position: relative;
+  display: flex;
+  flex: none;
+  height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--field);
+}
+.box input {
+  width: 100%;
+  min-width: 0;
+  padding: 0 9px;
+  outline: none;
+}
+.box input::placeholder {
+  color: var(--faint);
+  opacity: 1;
+}
+.box i {
+  align-self: center;
+  width: 31px;
+  margin-right: -9px;
+  padding-left: 10px;
+  color: var(--faint);
+  font: 13px var(--icons);
+}
+
+/* The line under a text box, as elsewhere in Windows 11 */
+.box::after {
+  content: "";
+  position: absolute;
+  inset: auto 1px -1px;
+  height: 1px;
+  background: var(--strong-line);
+}
+.box:focus-within::after {
+  height: 2px;
+  background: var(--accent);
+}
+.wrong {
+  border-color: var(--bad);
+}
+.wrong::after,
+.wrong:focus-within::after {
+  background: var(--bad);
+}

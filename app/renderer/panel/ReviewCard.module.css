@@ -1,0 +1,54 @@
+.review {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 0;
+  margin: 9px -9px 9px 0;
+  overflow: hidden auto;
+  scroll-padding: 10px;
+  scrollbar-gutter: stable;
+}
+.page > div:not(:last-child):has(+ [role="radiogroup"]),
+.page > div:has(+ div + [role="radiogroup"]) {
+  margin-bottom: 6px;
+}
+
+.heading {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 17px;
+  margin-top: 5px;
+  color: var(--faint);
+  font-size: 12px;
+}
+
+.problem {
+  color: var(--bad);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.note {
+  margin-top: 8px;
+  color: var(--faint);
+  font-size: 13px;
+}
+
+.answer {
+  display: flex;
+  gap: 8px;
+}
+.answer :first-child {
+  width: 96px;
+}
+.answer :last-child {
+  flex: 1;
+}

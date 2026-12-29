@@ -1,0 +1,22 @@
+# Packs everything into release/win-unpacked. `npm run dist` makes out/ and build/ before that.
+appId: LazyCatOrganizer
+productName: LazyCatOrganizer
+directories:
+  output: release
+files:
+  - out
+extraResources:
+  - from: build/LazyCatBackend
+    to: backend
+electronLanguages: en-US
+npmRebuild: false
+win:
+  target: dir
+  icon: app/icons/app.ico
+# Nobody can turn the app into something else by starting it with other options.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true

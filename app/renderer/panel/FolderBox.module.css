@@ -1,0 +1,76 @@
+.place {
+  flex: none;
+}
+.box {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--field) border-box;
+}
+.box:hover {
+  background-image: linear-gradient(var(--hover), var(--hover));
+}
+.box span {
+  flex: 1;
+}
+.box i {
+  color: var(--faint);
+  font: 11px var(--icons);
+}
+.wrong {
+  border-color: var(--bad);
+}
+
+.popup {
+  position: fixed;
+  inset: auto;
+  flex-direction: column;
+  margin: 0;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: calc(var(--radius) + 3px);
+  color: var(--text);
+  background: var(--popup);
+}
+.popup:popover-open {
+  display: flex;
+}
+.none {
+  margin-top: 14px;
+  color: var(--faint);
+  font-size: 13px;
+  text-align: center;
+}
+.rows {
+  flex: 1;
+  margin-top: 6px;
+}
+.row {
+  position: relative;
+  height: 100%;
+  padding: 4px 14px 0 10px;
+  border-radius: var(--radius);
+}
+.row:hover,
+.current {
+  background: var(--hover);
+}
+.row[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: 0;
+  width: 3px;
+  height: 18px;
+  border-radius: 1.5px;
+  background: var(--accent);
+}
+.parent {
+  color: var(--faint);
+  font-size: 12px;
+}
