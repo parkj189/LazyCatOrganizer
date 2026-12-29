@@ -167,3 +167,17 @@ test('a damaged history', async ({ world }) => {
   await expect(app.card).toContainText('Where do you keep your files?')
   await app.close()
 })
+
+test('a double click opens only one folder dialog', async ({ app }) => {
+  await app.electron.evaluate(({ dialog }) => {
+    const ask = dialog.showOpenDialog as unknown as (...args: unknown[]) => Promise<unknown>
+    dialog.showOpenDialog = (async (...args: unknown[]) => {
+      const answer = await ask(...args)
+      await new Promise((resolve) => setTimeout(resolve, 500))
+      return answer
+    }) as never
+  })
+  await app.card.getByRole('button', { name: 'Choose a folder' }).dblclick({ delay: 50 })
+  await app.panel.waitForTimeout(700)
+  await app.hasSeen(['dialog', 'Where do you keep your files?'])
+})

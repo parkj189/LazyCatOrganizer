@@ -62,12 +62,16 @@ export function ReviewCard({ card, suggestion }: { card: Card; suggestion: Sugge
     if (active instanceof HTMLInputElement && active.type === 'text') active.blur()
   }, [number])
 
-  // The next card can appear right under the pointer. Until it has been there for a
-  // moment, a second click must not approve it unseen.
+  // The next card can appear right under the pointer, and so can this one when the list
+  // closes. Until it has been there for a moment, a second click must not answer it unseen.
   useEffect(() => {
     const timer = setTimeout(setSettled, 450, number)
     return () => clearTimeout(timer)
-  }, [number])
+  }, [number, listed])
+  const closeList = () => {
+    setListed(null)
+    setSettled(0)
+  }
   const usable = settled === number && !suggestion.busy
 
   const input = JSON.stringify(choiceIn(form))
@@ -209,7 +213,7 @@ export function ReviewCard({ card, suggestion }: { card: Card; suggestion: Sugge
           <PushButton primary text="Approve" disabled={!usable} onClick={approve} />
         </div>
       </div>
-      {listed && <ApproveAll plan={listed} onClose={() => setListed(null)} />}
+      {listed && <ApproveAll plan={listed} onClose={closeList} />}
     </>
   )
 }

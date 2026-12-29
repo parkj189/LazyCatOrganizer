@@ -1,7 +1,7 @@
 {
   "name": "lazycat-organizer",
   "productName": "LazyCatOrganizer",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "A pixel cat that files your downloads",
   "author": "parkj189",
   "private": true,

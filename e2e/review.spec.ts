@@ -154,3 +154,25 @@ test("several at once, and a double click that doesn't approve the next one unse
   await app.click('Undo')
   await expect(card).toContainText('Approve all 3')
 })
+
+for (const [button, filed] of [['Approve all 2', 2], ['Back', 0]] as const)
+  test(`a double click on "${button}" in the list doesn't answer the card behind it`, async ({ app }) => {
+    const { panel, card } = app
+    await app.setUp('Trips')
+    await app.call('pretend', { answers: { 'Trips unsure.txt': { action: 'ask_user' } } })
+    app.download('Trips unsure.txt')
+    await app.asksAbout('Trips unsure.txt')
+    app.download('Trips a.txt')
+    app.download('Trips b.txt')
+    await app.click('Approve all 2')
+    await expect(card).toContainText('One file without a clear suggestion stays here.')
+    await card.getByRole('button', { name: button, exact: true }).hover()
+    for (const clickCount of [1, 2]) {
+      await panel.mouse.down({ clickCount })
+      await panel.mouse.up({ clickCount })
+      await panel.waitForTimeout(120)
+    }
+    await expect(card.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled()
+    await expect.poll(async () => (await app.call('history')).length).toBe(filed)
+    await app.asksAbout('Trips unsure.txt')
+  })

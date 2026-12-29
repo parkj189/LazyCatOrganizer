@@ -112,15 +112,22 @@ function run() {
 
   // -- what the windows ask for ---------------------------------------------
 
+  let picking = false // a double click must not open two dialogs
   const desktop: Answers<DesktopCalls> = {
     openDashboard,
     hidePanel,
     minimize: () => panel.window.minimize(),
     drag: (step) => panel.follow(step === 'start'),
     async pickFolder(title, defaultPath) {
-      const asking = BrowserWindow.getFocusedWindow() ?? panel.window
-      const { filePaths } = await dialog.showOpenDialog(asking, { title, defaultPath, properties: ['openDirectory'] })
-      return filePaths[0] ?? ''
+      if (picking) return ''
+      picking = true
+      try {
+        const asking = BrowserWindow.getFocusedWindow() ?? panel.window
+        const { filePaths } = await dialog.showOpenDialog(asking, { title, defaultPath, properties: ['openDirectory'] })
+        return filePaths[0] ?? ''
+      } finally {
+        picking = false
+      }
     },
     async reveal(path) {
       if (await exists(path)) shell.showItemInFolder(normalize(path))
