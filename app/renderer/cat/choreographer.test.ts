@@ -76,10 +76,34 @@ test('logos fly overhead while there is nothing to do', () => {
   expect(before).toHaveLength(3)
   for (let i = 0; i < 40 * FPS; i++) {
     show.tick()
-    expect(show.logos.every(([, , , y]) => SKY - 4 < y && y < SKY + 6)).toBe(true)
+    expect(show.logos.every(([, , , y]) => SKY - 10 < y && y < SKY + 6)).toBe(true)
   }
-  expect(show.acts).toEqual(['sit', 'sit_up', 'lie']) // it lay down in the meantime
+  expect(show.acts.filter((act) => !act.startsWith('swipe')).slice(-2)).toEqual(['sit_up', 'lie']) // it lay down in the meantime
   expect(xs(show.logos)).not.toEqual(before)
+})
+
+test('once in a while it swings at a logo that flies by, and misses', () => {
+  const sides = new Set<string>()
+  for (let seed = 0; seed < 12; seed++) {
+    const show = new Show(seed).run(26 * FPS)
+    const swipes = show.acts.filter((act) => act.startsWith('swipe'))
+    expect(swipes.length).toBeLessThanOrEqual(2)
+    swipes.forEach((swipe) => sides.add(swipe))
+    show.run(10 * 60 * FPS)
+    expect(show.logos).toHaveLength(3)
+    const places = xs(show.logos).sort((a, b) => a - b)
+    expect(places.slice(1).every((x, i) => x - places[i]! > 15)).toBe(true) // still not on top of each other
+  }
+  expect([...sides].sort()).toEqual(['swipe_left', 'swipe_right'])
+})
+
+test('a new file is more important than a swipe', () => {
+  const show = new Show()
+  show.until(() => show.act.startsWith('swipe'))
+  show.scene([1, 'video', false])
+  show.run(2)
+  expect(show.act).toBe('sit')
+  show.until(() => show.act === 'roll', 5 * FPS)
 })
 
 test('the whole story', () => {

@@ -416,6 +416,33 @@ def anim_catch():
     return frames
 
 
+def anim_swipe(side):
+    """Bored: crouch, swing a paw at a file that flies by, once more, and miss it both times."""
+    def pose(squash, paw=None, lean=0.0, **more):
+        paws = {} if paw is None else {"right" if side > 0 else "left": (side * paw[0], paw[1])}
+        return frame(sit(squash=squash, lean=side * lean, **{"eyes": "wide", "look": (side, -1), **paws, **more}))
+
+    def swing(reach):
+        return [
+            pose(-0.5, (20, -29), 1.5, sway=0.6),
+            pose(-1.1, (24, -reach), 2.5, sway=1, mouth="open"),
+            pose(-0.9, (29, -reach + 5), 3, sway=1, mouth="open"),
+            pose(0.1, (28, -20), 2, sway=0.4, look=(side, 0)),
+        ]
+
+    after = dict(ears=(3, 3), sway=-0.3)
+    return [
+        pose(0.6, sway=0.4), pose(1.3, sway=-0.4), pose(1.8, lean=-1, sway=0.8), pose(1.8, lean=1, sway=-0.8),
+        *swing(34),
+        pose(1.3, (17, -11), sway=-0.6), pose(1.6, (16, -9), sway=0.4),
+        *swing(36),
+        pose(1.0, (17, -10)),
+        *[pose(0.8, eyes="open", **after)] * 6,  # there it goes
+        *[pose(0.9, eyes="closed", look=(0, 0), head=(0, 1), **after)] * 3,
+        pose(0.5, eyes="open", look=(0, 0), ears=(1, 1)),
+    ]
+
+
 def anim_crumple():
     """Pat, pat, pat: the file gets scrunched into a ball."""
     frames = []
@@ -501,4 +528,5 @@ ANIMATIONS = {
     "lie": anim_lie, "sit": anim_sit, "sit_up": anim_sit_up, "catch": anim_catch,
     "crumple": anim_crumple, "roll": anim_roll, "hold": anim_hold, "kick": anim_kick,
     "cheer": anim_cheer, "worry": anim_worry,
+    "swipe_left": lambda: anim_swipe(-1), "swipe_right": lambda: anim_swipe(1),
 }

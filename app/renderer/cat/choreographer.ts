@@ -1,7 +1,8 @@
 /**
  * Decides what the cat does, one frame at a time.
  *
- *     nothing to do      it sits or lies there while file logos fly around overhead
+ *     nothing to do      it sits or lies there while file logos fly around overhead,
+ *                        and once in a while it swings a paw at one and misses
  *     a file arrives     it hooks that file's logo out of the air with a paw
  *     being looked at    it rolls the file, now a ball, back and forth between both paws
  *     suggestion ready   it stops the ball in the middle with a front paw
@@ -31,6 +32,8 @@ const CONFETTI = ['#fda738', '#4f9d96', '#dc4438', '#fff1b8', '#8a56c9', '#2f6fd
 
 const SIT_FOR = 25 * FPS
 const LIE_FOR = 90 * FPS
+const SWINGS = [3, 9] // the frames of a swipe right before the paw goes up
+const FRIGHT = 10 // frames that a logo takes to get out of the way
 
 type Spot = readonly [x: number, y: number]
 type Layer = 'back' | 'front'
@@ -60,6 +63,8 @@ interface Flyer {
   plan: 'drift' | 'hover' | 'summoned' | 'leave' | 'queue' | 'goal'
   age: number
   start: Spot
+  /** Frames left of getting out of the way of a paw */
+  fright: number
 }
 
 interface Effect {
@@ -271,12 +276,29 @@ export class Choreographer {
   /** Sit for a bit, lie down for longer, and so on. */
   private *rest(): Script {
     const [clip, patience] = this.lying ? ['lie', LIE_FOR] as const : ['sit', SIT_FOR] as const
+    let bored = this.between(4, 10) * FPS
     for (let i = 0; i < patience; i++) {
       this.show(clip, i % this.length(clip))
       yield
       if (this.star || this.asleep) return
+      if (this.lying || i < bored) continue
+      const flyer = this.flyers.find(({ plan, x }) => plan === 'drift' && ((x > 17 && x < 23) || (x > -30 && x < -24)))
+      if (!flyer) continue
+      yield* this.swipe(flyer)
+      if (this.star || this.asleep) return
+      bored = i + this.between(9, 16) * FPS
     }
     yield* this.lying ? this.getUp() : this.lieDown()
+  }
+
+  /** It never gets one. Something real to do comes first, though. */
+  private *swipe(flyer: Flyer): Script {
+    const clip = flyer.x < 0 ? 'swipe_left' : 'swipe_right'
+    for (let i = 0; i < this.length(clip) && !this.star && !this.asleep; i++) {
+      if (SWINGS.includes(i)) flyer.fright = FRIGHT
+      this.show(clip, i)
+      yield
+    }
   }
 
   private *nap(): Script {
@@ -491,9 +513,11 @@ export class Choreographer {
       flyer.age += 1
       switch (flyer.plan) {
         case 'drift':
-          flyer.x += flyer.speed
-          flyer.y = flyer.home + 2 * Math.sin(flyer.age / 7)
-          if (flyer.x > this.half + 14) {
+          flyer.x += flyer.speed * (!flyer.fright ? 1 : flyer.x < 0 ? -1 : 2) // away from the cat
+          flyer.y = flyer.home + 2 * Math.sin(flyer.age / 7) - 6 * Math.sin((Math.PI * flyer.fright) / FRIGHT)
+          flyer.fright = Math.max(0, flyer.fright - 1)
+          // Not right behind another one, if that was held up on its way.
+          if (flyer.x > this.half + 14 && !this.flyers.some(({ x }) => x < 46 - this.half)) {
             flyer.x = -this.half - 14
             flyer.kind = this.choose(KINDS)
           }
@@ -526,8 +550,8 @@ export class Choreographer {
   }
 
   private drawFlyers(things: Thing[], flyers: Flyer[]) {
-    for (const { kind, plan, age, x, y } of flyers) {
-      const quick = plan !== 'drift' && plan !== 'hover'
+    for (const { kind, plan, age, x, y, fright } of flyers) {
+      const quick = fright > 0 || (plan !== 'drift' && plan !== 'hover')
       const flap = [0, 1, 2, 1][Math.floor(age / (quick ? 1 : 2)) % 4]!
       things.push(['wing_left', flap, x - 6, y], ['wing_right', flap, x + 7, y], [`file_${kind}`, 0, x, y])
     }
@@ -638,7 +662,7 @@ export function turn(radians: number) {
 }
 
 function makeFlyer(flyer: Partial<Flyer> & Pick<Flyer, 'kind' | 'x' | 'y'>): Flyer {
-  return { id: null, speed: 0, home: 0, plan: 'hover', age: 0, start: [0, 0], ...flyer }
+  return { id: null, speed: 0, home: 0, plan: 'hover', age: 0, start: [0, 0], fright: 0, ...flyer }
 }
 
 function approach(flyer: Flyer, target: Spot, speed: number) {
