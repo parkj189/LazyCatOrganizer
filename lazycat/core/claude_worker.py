@@ -12,6 +12,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 MAX_TOKENS = 4096  # room for the model to think; the answer itself is tiny
+PATIENCE = 20  # seconds; whoever is asked to wait longer than that gives up
 _NO_EFFORT = ("claude-haiku-4", "claude-sonnet-4-5")
 # These decline a harmless file now and then, a chemistry paper for example. The
 # API can then pass the request on to another model.
@@ -27,7 +28,8 @@ def serve(pipe, api_key):
         # Without a key the SDK looks for ANTHROPIC_API_KEY or an
         # `ant auth login` session by itself.
         key = {"api_key": api_key} if api_key else {}
-        return anthropic.Anthropic(timeout=45.0, max_retries=2, **key)
+        http = anthropic.DefaultHttpxClient(event_hooks={"response": [no_long_waits]})
+        return anthropic.Anthropic(timeout=anthropic.Timeout(45, connect=5), max_retries=2, http_client=http, **key)
 
     one_at_a_time = threading.Lock()  # a pipe can't take two messages at once
 
@@ -36,6 +38,8 @@ def serve(pipe, api_key):
             reply = check(client(), request) if request.get("check") else ask(client(), request)
         except Exception as problem:
             reply = {"error": explain(anthropic, problem), "detail": f"{type(problem).__name__}: {problem}"[:500]}
+            if reply["error"] == "answer":
+                reply["said"] = (getattr(problem, "api_message", None) or "")[:200]
         with one_at_a_time:
             pipe.send((number, reply))
 
@@ -45,6 +49,15 @@ def serve(pipe, api_key):
                 pool.submit(answer, *pipe.recv())
         except (EOFError, OSError):
             os._exit(0)  # the app is gone; don't linger for a request nobody will read
+
+
+def no_long_waits(response):
+    """The SDK waits as long as the server asks it to, and that can be minutes."""
+    try:
+        if float(response.headers.get("retry-after", 0)) > PATIENCE:
+            response.headers["x-should-retry"] = "false"
+    except ValueError:
+        pass  # a date, which nobody sends
 
 
 def check(client, request):
@@ -80,6 +93,9 @@ def explain(anthropic, problem):
         return "key"
     if isinstance(problem, anthropic.NotFoundError):
         return "model"
+    if isinstance(problem, anthropic.PaymentRequiredError) or (
+            getattr(problem, "error_code", None) or "").endswith("spend_limit_reached"):
+        return "credit"
     if isinstance(problem, anthropic.RateLimitError):
         return "busy"
     if isinstance(problem, anthropic.APIStatusError):

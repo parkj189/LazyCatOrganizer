@@ -34,12 +34,14 @@ Window {
                 height: 38
                 hoverEnabled: true
                 text: modelData.text
+                Accessible.name: text
                 onClicked: dashboard.page = modelData.page
                 Keys.onReturnPressed: click()
                 contentItem: Row {
                     leftPadding: 14
                     spacing: 12
                     Text {
+                        textFormat: Text.PlainText
                         text: tab.modelData.glyph
                         font.family: Theme.icons
                         font.pixelSize: 16
@@ -47,6 +49,7 @@ Window {
                         anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: tab.text
                         font.pixelSize: 14
                         font.weight: tab.current ? Font.DemiBold : Font.Normal
@@ -78,10 +81,22 @@ Window {
         anchors.bottomMargin: -8
         border.color: Theme.line
 
-        Loader {
-            anchors { fill: parent; rightMargin: 8; bottomMargin: 8 }
-            source: ({ activity: "ActivityPage.qml", duplicates: "DuplicatesPage.qml",
-                       settings: "SettingsPage.qml" })[dashboard.page]
+        // A page is made when it's opened for the first time. From then on it stays,
+        // with its ticks and where it was scrolled to.
+        Repeater {
+            model: [{ page: "activity", file: "ActivityPage.qml" }, { page: "duplicates", file: "DuplicatesPage.qml" },
+                    { page: "settings", file: "SettingsPage.qml" }]
+            Loader {
+                required property var modelData
+                anchors { fill: parent; rightMargin: 8; bottomMargin: 8 }
+                visible: dashboard.page === modelData.page
+                active: false
+                onVisibleChanged: if (visible) active = true
+                Component.onCompleted: if (visible) active = true
+                source: modelData.file
+            }
         }
     }
+
+    FocusFollower { item: dashboard.activeFocusItem }
 }

@@ -8,12 +8,14 @@ download need no special case, and between changes the thread just sleeps.
 
 import ctypes
 import os
+import sqlite3
 import threading
 import time
 from ctypes import wintypes
 from typing import NamedTuple
 
 from lazycat.core.log import log
+from lazycat.core.names import is_usable
 
 TEMPORARY = (".tmp", ".crdownload", ".part", ".partial", ".download", ".opdownload", ".aria2", ".!ut")
 SETTLE = 0.6  # seconds a file has to stay unchanged before it counts as finished
@@ -133,6 +135,7 @@ class Inbox(threading.Thread):
                     self._watch(handle)
             except Exception:
                 log.exception("The inbox watcher hit a problem and is starting over")
+                started = False
                 self._wait([self._wake], 2000)
             finally:
                 _k32.FindCloseChangeNotification(handle)
@@ -175,7 +178,7 @@ class Inbox(threading.Thread):
                     name = entry.name
                     if name.lower().endswith(TEMPORARY):
                         temporary.add(name)
-                    elif not name.startswith((".", "~$")):
+                    elif not name.startswith((".", "~$")) and is_usable(name):
                         listing[name] = Stamp(info.st_birthtime_ns, info.st_size, info.st_mtime_ns)
         except OSError:
             return None
@@ -200,7 +203,9 @@ class Inbox(threading.Thread):
         rows = self._store.db.execute("SELECT * FROM inbox").fetchall()
         self._known = {row["name"]: Stamp(row["born"], row["size"], row["modified"]) for row in rows}
         for row in rows:
-            if row["proposal"] is not None and row["name"] in listing:
+            stamp = listing.get(row["name"])
+            # One that has changed meanwhile is the first comparison's business.
+            if row["proposal"] is not None and stamp and (stamp.size == row["size"] or self.paused):
                 self._arrived(os.path.join(self.folder, row["name"]), row["proposal"])
         return True
 
@@ -214,7 +219,11 @@ class Inbox(threading.Thread):
                 known = self._known.get(name)
                 if known == stamp:
                     continue
-                if (known and known.born == stamp.born) or stamp in renamed_from:
+                edited = known and known.born == stamp.born
+                # With other contents, a file still waiting needs another suggestion.
+                if edited and known.size != stamp.size and not self.paused and self._is_waiting(name):
+                    edited = False
+                if edited or stamp in renamed_from:
                     # Edited or renamed by hand, so not a new download. If it is
                     # still waiting for an answer, ask again under the new name.
                     self._known[name] = changed[name] = stamp
@@ -232,7 +241,10 @@ class Inbox(threading.Thread):
                     if not before.paused and not self.paused:
                         arrivals.append(name)
         if changed or departed:
-            self._save(changed, departed, arrivals)
+            try:
+                self._save(changed, departed, arrivals)
+            except sqlite3.Error:  # better asked again after a restart than not at all
+                log.exception("Couldn't note what's in the inbox")
         for name in departed:
             self._gone(os.path.join(self.folder, name))
         for name in arrivals:

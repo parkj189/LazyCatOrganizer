@@ -214,6 +214,16 @@ def test_settles_at_once_without_animations(show, ready, clip):
     assert show._pose[0] in ("sit", "lie") and not show.sprites("ball_") and not show.sprites("confetti")
 
 
+def test_dozens_at_once_are_over_soon(show):
+    files = [(number, "pdf") for number in range(60)]
+    show.set_scene(Star(*files[0], ready=True), files[1:])
+    show.until(lambda: show._pose[0] == "hold")
+    for number, _ in files:
+        show.finish(number, GOAL)
+    show.set_scene(None)
+    show.until(lambda: not show._to_goal and not show._endings and show._held is None, 20 * FPS)
+
+
 @pytest.mark.parametrize("seed", range(8))
 def test_never_gets_stuck(seed):
     """Anything can happen in any order. The cat must take it, and come to rest

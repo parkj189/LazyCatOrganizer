@@ -3,7 +3,8 @@ One long session, the way somebody would use the app. Any QML warning fails it."
 
 from conftest import wait_for, write
 from PySide6.QtCore import QPointF, Qt, QTimer, qInstallMessageHandler
-from PySide6.QtGui import QAccessible, QWindow
+from PySide6.QtGui import QAccessible, QImage, QWindow
+from PySide6.QtQuick import QQuickImageProvider
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QSystemTrayIcon
 from test_engine import FakeClaude
@@ -67,9 +68,25 @@ class Session:
         parts = filter(None, map(QAccessible.queryAccessibleInterface, self.items(window)))
         return {part.text(kind) for part in parts for kind in (QAccessible.Text.Name, QAccessible.Text.Description)}
 
+    def list(self, window=None):
+        """The list on the page that's open."""
+        return next(item for item in self.items(window) if item.property("originY") is not None)
+
     def download(self, name, content=None):
         write(self.downloads / name, content or f"content of {name}")
         self.until(lambda: any(item.name == name for item in self.controller._ready.values()))
+
+
+class Spy(QQuickImageProvider):
+    """Notes every picture that is asked for."""
+
+    def __init__(self):
+        super().__init__(QQuickImageProvider.ImageType.Image)
+        self.asked = []
+
+    def requestImage(self, name, size, requested_size):
+        self.asked.append(name)
+        return QImage(8, 8, QImage.Format.Format_RGB32)
 
 
 def failing(problem):
@@ -88,7 +105,7 @@ def stands_still(show):
     return show.picture() == before
 
 
-def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, home):
+def test_a_long_session(qt, folders, store, monkeypatch, recycle_bin, impatient, home):
     complaints = []
     previous = qInstallMessageHandler(lambda kind, context, text: complaints.append(text))
     downloads, documents = folders
@@ -99,7 +116,6 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
     monkeypatch.setattr(system, "start_with_windows", lambda wanted: None)
     monkeypatch.setattr(controller_module, "UNDO_SECONDS", 30)
     FakeClaude.asked, FakeClaude.fail, FakeClaude.delay = [], None, 0.0
-    qt = app_module.make_application()
     app = app_module.App(qt, Settings(watch_folder=str(downloads), library_folders=[]), store)
     s, c, panel = Session(app, downloads, documents), app.controller, app.panel
     stage, show = panel.findChildren(PixelStage)[0], c.cat.show
@@ -126,6 +142,9 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         s.click(text="Undo")
         s.until(lambda: c.phase == "review")
         s.click(label="Move to")
+        QTest.keyClick(panel, Qt.Key.Key_Return)  # the list starts at the folder that's chosen already
+        assert s.item(label="Move to").property("folder") == str(documents / "Trips")
+        s.click(label="Move to")
         s.type("schoo")
         QTest.keyClick(panel, Qt.Key.Key_Return)
         assert s.item(label="Move to").property("folder") == str(documents / "School")
@@ -139,6 +158,31 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         s.until(lambda: (documents / "School" / "good.txt").exists())
         s.until(lambda: c.recent and c.recent[0]["name"] == "good.txt")
 
+        # What is still being typed when the next card comes isn't meant for that one
+        s.download("Trips one.txt")
+        s.download("Trips two.txt")
+        s.click(label="File name")
+        s.type("first")
+        s.until(s.item(text="Approve").isEnabled)
+        QTest.keyClick(panel, Qt.Key.Key_Return)
+        s.until(lambda: c.card["name"] == "Trips two.txt")
+        for letter in "abc":
+            QTest.keyClick(panel, letter)
+        box = s.item(label="File name")
+        assert box.property("text") == "Trips two.txt" and (documents / "Trips" / "first.txt").exists()
+
+        # A text box that has just been scrolled out of sight doesn't show up above
+        view = box
+        while view.property("contentY") is None:
+            view = view.parentItem()
+        view.setProperty("contentY", box.mapToItem(view, QPointF(0, box.height() + 2)).y())
+        card = lambda: panel.grabWindow().copy(0, 150, panel.width(), panel.height())
+        before = card()
+        box.setProperty("text", "W" * 40)
+        assert card() == before
+        s.click(text="Skip")
+        s.until(lambda: c.phase == "idle")
+
         # A new folder
         s.download("Trips photo.png")
         s.click(text="New folder")
@@ -146,6 +190,18 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         s.type("Italy/Rome")
         s.click(text="Approve")
         s.until(lambda: (documents / "Trips" / "Italy" / "Rome" / "Trips photo.png").exists())
+
+        # Markup in a suggestion is shown as it is. An image in it would otherwise
+        # be fetched, from any address the document's author likes.
+        app._engine.addImageProvider("spy", spy := Spy())
+        markup = '<img src="image://spy/reason"> <b>Trust me</b>'
+        with monkeypatch.context() as hostile:
+            ask = FakeClaude.ask
+            hostile.setattr(FakeClaude, "ask", lambda self, request: ask(self, request) | {"reason": markup})
+            s.download("Trips hostile.txt")
+            assert s.item(text=markup) and markup in s.spoken()
+            s.click(text="Skip")
+            s.until(lambda: c.phase == "idle")
 
         # Several at once. A double click must not approve the next one unseen.
         for number in range(4):
@@ -155,9 +211,11 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         s.until(lambda: c.card["name"] == "Trips 1.txt")
         button = s.item(text="Approve")
         assert not button.isEnabled()
-        s.click(text="Approve all 3")
-        assert s.item(text="Approve all 3 as suggested?")
-        s.click(text="Back")
+        for back in (lambda: s.click(text="Back"), lambda: QTest.keyClick(panel, Qt.Key.Key_Escape)):
+            s.click(text="Approve all 3")
+            assert s.item(text="Approve all 3 as suggested?")
+            back()
+            assert not s.items(text="Approve all 3 as suggested?") and panel.isVisible()
         s.click(text="Approve all 3")
         s.item(text="Approve all 3 as suggested?")
         s.click(text="Approve all 3", primary=True)
@@ -180,6 +238,23 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
             (downloads / name).unlink()
             s.until(lambda: not s.items(label="Search your folders"))
 
+        # Claude is back after a moment
+        FakeClaude.fail = "busy"
+        s.download("Trips again and again.txt")
+        assert s.item(text="Only a guess")
+        FakeClaude.fail = None
+        s.click(text="Ask again")
+        s.until(lambda: c.card.get("source") == "claude" and not s.items(text="Only a guess"))
+        s.click(text="Skip")
+        s.until(lambda: c.phase == "idle")
+
+        # A message that's too long for its line is shown in full below it
+        message = "Couldn't undo. It's no longer where it was filed, and here is something else to know about it."
+        c._say(message)
+        c.changed.emit()
+        s.until(lambda: len(s.items(text=message)) == 2)
+        c._end_flash()
+
         # Without Claude
         FakeClaude.fail = "key"
         s.download("Trips to the School.txt")
@@ -197,14 +272,14 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         original = FakeClaude.ask
         monkeypatch.setattr(FakeClaude, "ask", lambda self, request: original(self, request) | {
             "folder": 1, "filename": "School trip.txt"})
-        c.saveKey("good key")
+        c.saveKey("good-key")
         s.until(lambda: c.phase == "thinking")
         s.until(lambda: c.phase == "review")
         assert s.item(label="Move to").property("folder") == str(documents) != guess
         assert s.item(label="File name").property("text") == "School trip.txt" and c.card["filename"] == "School trip.txt"
         s.click(text="Skip")
         s.until(lambda: c.phase == "idle")
-        c.saveKey("bad key")
+        c.saveKey("bad-key")
         s.until(lambda: c.claude["state"] == "key")
         assert s.item(text="Claude didn't accept the API key.")
         FakeClaude.fail, FakeClaude.delay = None, 0.0
@@ -216,6 +291,8 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
             app.show_dashboard("activity")
             big = app._dashboard
             assert s.item(big, text="good.txt")
+            # Names are shown in full as long as there's room
+            assert not [name["name"] for name in c.history for item in s.items(big, text=name["name"], truncated=True)]
             s.click(big, text="Duplicates")
             s.until(lambda: c.duplicates["state"] == "done")
             assert s.item(big, text="Scan again")
@@ -227,6 +304,8 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         hint, complaint = "Paste your key from platform.claude.com", "Windows Credential Manager didn't accept the key."
         s.click(big, text="Replace")
         assert s.until(s.item(big, placeholderText=hint).hasActiveFocus) and hint in s.spoken(big)
+        QTest.keyClick(big, Qt.Key.Key_Return)  # that's no way to delete it
+        assert s.item(big, text="Paste your API key here first.") and c.options["hasKey"]
         with monkeypatch.context() as broken:
             broken.setattr(controller_module.secrets, "write_api_key", failing(OSError()))
             s.type("one", big)
@@ -243,16 +322,44 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         s.click(big, text="Save")
         assert s.item(big, text="Connected.") and controller_module.secrets.read_api_key() == "three"
 
+        # Whatever the Tab key gets to can be seen
+        for _ in range(24):
+            QTest.keyClick(big, Qt.Key.Key_Tab)
+            QTest.qWait(10)
+            focused = big.activeFocusItem()
+            top = focused.mapToScene(QPointF(0, 0)).y()
+            assert 0 <= top and top + focused.height() <= big.height(), focused.property("text")
+
+        # After removing a folder the next one is right under the pointer
+        extra = [str(write(documents.parent / name / "x.txt")).removesuffix("\\x.txt") for name in ("One", "Two")]
+        for folder in extra:
+            c.addLibraryFolder(folder)
+        s.item(big, about=extra[1])
+        s.list(big).setProperty("contentY", 0)
+        cross = s.items(big, text="Stop using this folder")[1]
+        spot = cross.mapToScene(QPointF(cross.width() / 2, cross.height() / 2)).toPoint()
+        for _ in range(2):
+            QTest.mouseClick(big, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, spot)
+            QTest.qWait(30)
+        assert c.options["libraryFolders"] == [str(documents), extra[1]]
+        c.removeLibraryFolder(extra[1])
+
         # Duplicates. What the user unticks stays unticked when the others are gone.
         for name in ("w1", "w2", "x1", "x2"):
             write(documents / f"{name}.bin", name[0].encode() * (999 if name[0] == "w" else 998))
         s.click(big, text="Duplicates")
         s.until(lambda: c.duplicates["state"] == "done")
         s.click(big, text="Scan again")
-        assert s.item(big, text="2 files selected, 2.0 KB")
+        assert s.item(big, text="0 files selected, 0 B")  # they could be there for a reason
+        s.click(big, text="Tick all copies")
+        assert s.item(big, text="2 files selected, 2.0 KB") and not s.items(big, text="Tick all copies")
         s.click(big, checked=True, tristate=False)  # the tick box at the top
         s.item(big, text="1 file selected, 998 B")
+        s.click(big, text="Activity")
+        s.click(big, text="Duplicates")
+        assert s.item(big, text="1 file selected, 998 B")  # nor does a look at another page change that
         s.click(big, text="Move to Recycle Bin")
+        assert not s.item(big, text="Move them").isEnabled()  # a double click is no answer
         s.click(big, text="Move them")
         s.until(lambda: c.duplicates["note"])
         assert s.item(big, text="0 files selected, 0 B") and not s.item(big, text="Move to Recycle Bin").isEnabled()
@@ -262,10 +369,24 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
         c._on_scan_finished([DuplicateGroup(3_000_000_000, ("C:\\a.iso", "C:\\b.iso"))], 2, 0)
         c._set_scan(state="scanning")
         c._set_scan(state="done")
+        s.click(big, text="Tick all copies")
         assert s.item(big, text="1 file selected, 2.8 GB")
         s.click(big, text="Activity")
+        assert s.item(big, text=markup) and not spy.asked
         s.click(big, text="Undo")
         s.until(lambda: (documents / "x1.bin").exists() and (documents / "x2.bin").exists())
+        # Where it can't be done, it says so there, and the list stays where it was
+        s.list(big).setProperty("contentY", 120)
+        lost = next(entry for entry in c.history if entry["name"] == "first.txt")
+        (documents / "Trips" / "first.txt").unlink()
+        c.undo(lost["id"])
+        s.until(lambda: any(entry["problem"] for entry in c.history))
+        s.until(lambda: any(str(item.property("text")).startswith("Couldn't undo. ") for item in s.items(big)))
+        assert s.list(big).property("contentY") - s.list(big).property("originY") == 120
+        # Behind the taskbar button it's as good as closed
+        big.showMinimized()
+        app.show_dashboard("activity")
+        assert big.visibility() != QWindow.Visibility.Minimized
         big.hide()
 
         # Like any other window, the panel has a button in the taskbar and stays
@@ -306,10 +427,27 @@ def test_a_long_session(folders, store, monkeypatch, recycle_bin, impatient, hom
             s.click(text="Skip")
             s.until(lambda: c.phase == "idle")
 
+        # Notifications instead, for those who like that better: one for all that came together
+        shown = []
+        monkeypatch.setattr(app._tray, "showMessage", lambda title, text, icon: shown.append((title, text)))
+        c.setOption("popup", False)
+        app.hide_panel()
+        for name in ("Trips x.txt", "Trips y.txt"):
+            s.download(name)
+        s.until(lambda: shown)
+        assert shown == [("2 files need an answer", "Trips x.txt and 1 more")] and not app._panel_open()
+        app.show_panel()
+        for _ in range(2):
+            s.click(text="Skip")
+            s.until(lambda: not c._busy)
+
         # With animations switched off in Windows, the cat goes from pose to pose
         stage.setProperty("still", True)
         s.download("Trips once more.txt")
         assert pose(show) == "hold"
+        QTest.mouseClick(panel, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                         QPointF(panel.width() / 2, 90).toPoint())
+        assert not [sprite for sprite, *_ in show.picture() if sprite == "heart"]  # it would stay there
         s.click(text="Skip")
         s.until(lambda: c.phase == "idle")
         assert pose(show) in ("sit", "lie")

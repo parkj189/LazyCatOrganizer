@@ -10,6 +10,7 @@ T.Button {
     implicitHeight: 34
     implicitWidth: Math.max(76, label.implicitWidth + 28)
     hoverEnabled: true
+    Accessible.name: text
     opacity: enabled ? 1 : 0.5
     Keys.onReturnPressed: click()
     Keys.onEnterPressed: click()
@@ -20,6 +21,7 @@ T.Button {
             anchors.centerIn: parent
             spacing: 8
             Text {
+                textFormat: Text.PlainText
                 visible: button.glyph !== ""
                 text: button.glyph
                 font.family: Theme.icons
@@ -29,6 +31,7 @@ T.Button {
             }
             Text {
                 id: words
+                textFormat: Text.PlainText
                 text: button.text
                 font.pixelSize: 14
                 font.weight: button.primary ? Font.DemiBold : Font.Normal

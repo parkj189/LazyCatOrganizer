@@ -32,6 +32,13 @@ def kind_of(name):
     return _BY_EXTENSION.get(extension(name), "other")
 
 
+def keep_extension(name, original):
+    """What somebody typed as a new name, with the ending that makes the file
+    open in the right program. Another ending is fine if it is a real one."""
+    ext = os.path.splitext(original)[1]
+    return name if extension(name) == ext.lower() or kind_of(name) != "other" else name + ext
+
+
 def describe(name):
     kind = kind_of(name)
     return _KINDS[kind][0] if kind in _KINDS else "File"

@@ -27,8 +27,10 @@ Rectangle {
                 hoverEnabled: true
                 checked: bar.value === modelData.value
                 text: modelData.text
+                Accessible.name: text
                 onClicked: bar.chosen(modelData.value)
                 contentItem: Text {
+                    textFormat: Text.PlainText
                     text: option.text
                     font.pixelSize: 13
                     font.weight: option.checked ? Font.DemiBold : Font.Normal

@@ -19,13 +19,14 @@ class Settings:
     model: str = DEFAULT_MODEL
     theme: str = "system"  # system | light | dark
     popup: bool = True  # bring the panel back when a file needs an answer
+    sign_in: bool = True  # without an API key, use the sign-in found on this computer
     panel_x: int | None = None
     panel_y: int | None = None
 
     @property
     def ready(self):
         """Whether there is anywhere to put files yet."""
-        return any(os.path.isdir(folder) for folder in self.library_folders)
+        return bool(self.library_folders)
 
     def save(self):
         target = data_dir() / "settings.json"

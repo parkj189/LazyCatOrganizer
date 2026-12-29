@@ -6,8 +6,10 @@ while the user is busy with another one never interrupts; it waits in line.
 """
 
 import os
+import sqlite3
 import time
-from datetime import datetime
+from datetime import date, datetime
+from itertools import islice
 
 from PySide6.QtCore import Property, QObject, QTimer, Signal, Slot
 from PySide6.QtGui import QFontDatabase
@@ -18,7 +20,7 @@ from lazycat.core import actions, classify, secrets
 from lazycat.core.actions import Decision
 from lazycat.core.claude import NEEDS_SETTINGS, PROBLEMS
 from lazycat.core.engine import Engine, suggested_decision
-from lazycat.core.filetypes import describe, format_size, kind_of
+from lazycat.core.filetypes import describe, format_size, keep_extension, kind_of
 from lazycat.core.log import log
 from lazycat.core.names import clean_subfolder, name_problem, same_path
 from lazycat.core.paths import data_dir
@@ -27,9 +29,8 @@ from lazycat.ui import system
 from lazycat.ui.choreography import AWAY, GOAL, GONE, Star
 from lazycat.ui.stage import Cat
 
-FLASH_SECONDS = 3  # how long a message stays in the status line
+FLASH_SECONDS = 3  # how long a message stays in the status line, unless it takes longer to read
 UNDO_SECONDS = 8  # and one that can be undone
-MATCHES = 30
 RECENT = 6
 
 MODELS = (
@@ -50,7 +51,7 @@ class Controller(QObject):
     claudeChanged = Signal()
     darkChanged = Signal()
     sceneChanged = Signal()
-    needsAnswer = Signal()  # a file has just become ready for review
+    needsAnswer = Signal(str)  # the name of a file that has just become ready for review
     panelRequested = Signal()
     dashboardRequested = Signal(str)
     quitRequested = Signal()
@@ -62,14 +63,22 @@ class Controller(QObject):
         self._posted.connect(lambda event, args: getattr(self, f"_on_{event}")(*args))
         self._cat = Cat(self)
         self._reading, self._ready = {}, {}  # id -> Item, in order of arrival
+        self._called = set()  # ids of those the user has been called for
         self._current = None
         self._busy = set()  # ids the user has answered, not filed yet
         self._batch = 0  # how many were approved at once
         self._paused, self._reachable = False, True
-        self._folders, self._labels = [], []
+        self._folders, self._missing, self._folder_revision = [], [], 0
         self._flash = ""
         self._undoable = []  # history entries the Undo next to the message takes back
-        self._history = []
+        self._undoing, self._undone = set(), {}  # entries still to be undone, and id -> error of those that are through
+        self._undo_errors = {}  # history entry id -> why it couldn't be undone
+        self._rows, self._history = None, None  # as stored and as shown; None if they have to be read again
+        self._history_timer = QTimer(self, singleShot=True, interval=200)
+        self._history_timer.timeout.connect(self.historyChanged)
+        self._today = date.today()
+        self._clock = QTimer(self, interval=60_000)
+        self._clock.timeout.connect(self._look_at_the_date)
         self._scan = {"state": "idle", "done": 0, "total": 0, "groups": [], "files": 0, "onlineOnly": 0, "note": ""}
         self._checks = 0  # of the connection to Claude, still under way
         self._system_dark = False
@@ -77,7 +86,8 @@ class Controller(QObject):
         self._flash_timer.timeout.connect(self._end_flash)
 
     def start(self):
-        self._load_history()
+        self._on_history()
+        self._clock.start()
         self.engine.start()
         self._check_once()
 
@@ -99,7 +109,9 @@ class Controller(QObject):
         self._ready[item.id] = item
         self._update()
         self.claudeChanged.emit()  # if it was asked, that may have changed how things stand
-        self.needsAnswer.emit()
+        if item.id not in self._called:
+            self._called.add(item.id)
+            self.needsAnswer.emit(item.name)
 
     def _on_removed(self, item):
         self._drop(item, GONE)
@@ -109,7 +121,7 @@ class Controller(QObject):
         self._busy.discard(item.id)
         if self._batch < 2:
             self._undoable = []
-        if outcome.status == "failed" and item.state == "ready":
+        if outcome.status == "failed" and item.state != "filing":  # it's still waiting for an answer
             self._cat.show.stumble()
             self._batch = max(0, self._batch - 1)
             self._say("That didn't work")  # the card says why
@@ -118,7 +130,8 @@ class Controller(QObject):
             if outcome.status == "failed":
                 self._say(outcome.error)
             else:
-                self._undoable.append(entry_id)
+                if entry_id is not None:
+                    self._undoable.append(entry_id)
                 self._say(self._result_text(outcome))
         if not self._busy:
             self._batch = 0
@@ -129,20 +142,42 @@ class Controller(QObject):
             done = self._batch - len(self._busy)
             return f"Done with {done} of {self._batch} files" if self._busy else f"{self._batch} files done"
         if outcome.status == "moved":
-            text = f"Moved to {os.path.basename(os.path.dirname(outcome.destination))}"
+            text = f"Moved to {last_part(os.path.dirname(outcome.destination))}"
             return text + (", which has a new name now" if outcome.folder_was else "")
         return "Moved to the Recycle Bin" if outcome.status == "deleted" else "Skipped"
 
     def _on_undone(self, entry_id, error):
-        self._say(f"Couldn't undo. {error}" if error else "Put back where it was")
+        self._undoing.discard(entry_id)
+        self._undone[entry_id] = error
+        if error:
+            self._undo_errors[entry_id] = error  # for the list
+            self._on_history()
+        if self._undoing:
+            return  # one message for all of them
+        problems, count = [e for e in self._undone.values() if e], len(self._undone)
+        if not problems:
+            self._say("Put back where it was" if count == 1 else f"{count} files put back")
+        elif count == 1:
+            self._say(f"Couldn't undo. {error}")
+        else:
+            self._say(f"{len(problems)} of {count} couldn't be put back. {problems[0]}")
         self._update()
 
     def _on_history(self):
-        self._load_history()
+        """Dozens of files can be filed within a second. The lists on screen
+        follow at a pace that leaves time for everything else."""
+        self._rows = self._history = None
+        if not self._history_timer.isActive():
+            self._history_timer.start()
 
     def _on_folders(self, folders, labels):
-        self._folders, self._labels = folders, labels
+        self._folders = folders
+        self._folder_revision += 1
         self.foldersChanged.emit()
+
+    def _on_missing(self, folders):
+        self._missing = folders
+        self._update()
 
     def _on_reachable(self, reachable):
         self._reachable = reachable
@@ -155,6 +190,7 @@ class Controller(QObject):
         self._reading.pop(item.id, None)
         self._ready.pop(item.id, None)
         self._busy.discard(item.id)
+        self._called.discard(item.id)
         self._cat.show.finish(item.id, how)
 
     # -- deciding what to show ----------------------------------------------
@@ -163,12 +199,18 @@ class Controller(QObject):
         if self._current not in self._ready:
             waiting = [i for i in self._ready if i not in self._busy]
             self._current = waiting[0] if waiting else None
+            self.engine.shown = self._current
         self._direct()
         self.changed.emit()
 
+    def _in_hand(self):
+        """The file to show: the one under review or, if there is none, the one being read."""
+        reading = () if self.stranded else self._reading.values()
+        return self._ready.get(self._current) or next(iter(reading), None)
+
     def _direct(self):
         """Tell the cat how things stand."""
-        item = self._ready.get(self._current) or next(iter(self._reading.values()), None)
+        item = self._in_hand()
         star = item and Star(item.id, item.kind, item.id in self._ready)
         others = [(i.id, i.kind) for i in (*self._ready.values(), *self._reading.values()) if i is not item]
         self._cat.show.set_scene(star, others, asleep=self._paused)
@@ -177,7 +219,7 @@ class Controller(QObject):
     def _say(self, text):
         """A message in the status line. Undo next to it always means that message."""
         self._flash = text
-        self._flash_timer.start(1000 * (UNDO_SECONDS if self._undoable else FLASH_SECONDS))
+        self._flash_timer.start(round(1000 * max(UNDO_SECONDS if self._undoable else FLASH_SECONDS, len(text) / 10)))
 
     def _end_flash(self):
         if self._batch:
@@ -196,7 +238,7 @@ class Controller(QObject):
             return "setup"
         if self._current is not None:
             return "review"
-        return "thinking" if self._reading else "idle"
+        return "thinking" if self._in_hand() else "idle"
 
     @Property(str, notify=changed)
     def status(self):
@@ -208,10 +250,15 @@ class Controller(QObject):
         if phase == "review":
             return "Found something!"
         if phase == "thinking":
-            return f"Looking at {next(iter(self._reading.values())).name}…"
-        if not self._reachable:
-            return f"Can't find {os.path.basename(self.settings.watch_folder)}"
+            return f"Looking at {self._in_hand().name}…"
+        if not self._reachable or self.stranded:
+            return f"Can't find {last_part(self.missing[0] if self._reachable else self.settings.watch_folder)}"
         return "Not watching" if self._paused else "Waiting for a download…"
+
+    @Property(bool, notify=changed)
+    def flashing(self):
+        """Whether the status line shows a message that will be gone soon."""
+        return bool(self._flash)
 
     @Property(bool, notify=changed)
     def canUndo(self):
@@ -225,6 +272,16 @@ class Controller(QObject):
     def reachable(self):
         return self._reachable
 
+    @Property("QVariantList", notify=changed)
+    def missing(self):
+        """Library folders that aren't there, on an unplugged drive perhaps."""
+        return [folder for folder in self._missing if folder in self.settings.library_folders]
+
+    @Property(bool, notify=changed)
+    def stranded(self):
+        """Whether that's all of them. Until one is back, new files have to wait."""
+        return bool(self._missing) and set(self.settings.library_folders) <= set(self._missing)
+
     @Property(int, notify=changed)
     def waiting(self):
         """Files in line behind the one on the card."""
@@ -233,7 +290,7 @@ class Controller(QObject):
     @Property("QVariantMap", notify=changed)
     def card(self):
         """Everything about the file under review, or the one being read."""
-        item = self._ready.get(self._current) or next(iter(self._reading.values()), None)
+        item = self._in_hand()
         if item is None:
             return {}
         card = {
@@ -263,7 +320,9 @@ class Controller(QObject):
             return problems
         if problem := name_problem(choice["filename"]):
             problems["filename"] = f"The name {problem}."
-        if not os.path.isdir(choice["folder"]):
+        # Asking Windows whether it exists could take half a minute, if it's on a
+        # network drive that isn't there. The engine does that later.
+        if not choice["folder"] or choice["folder"] not in (*self._folders, self.card.get("folder")):
             problems["folder"] = "Pick a folder from the list."
         if choice["action"] == "new":
             _, problem = clean_subfolder(choice["subfolder"])
@@ -277,22 +336,29 @@ class Controller(QObject):
     def approve(self, choice):
         if self._current is None or self.check(choice):
             return
+        filename = keep_extension(choice["filename"].strip(), self._ready[self._current].name)
         if choice["action"] == "delete":
             decision = Decision("delete")
         elif choice["action"] == "new":
-            decision = Decision("move", os.path.join(choice["folder"], clean_subfolder(choice["subfolder"])[0]),
-                                choice["filename"].strip())
+            decision = Decision("move", choice["folder"], filename,
+                                new_subfolder=clean_subfolder(choice["subfolder"])[0])
         else:
             rename = choice["renameTo"].strip()
             if rename == os.path.basename(choice["folder"]):
                 rename = ""
-            decision = Decision("move", choice["folder"], choice["filename"].strip(), rename)
+            decision = Decision("move", choice["folder"], filename, rename)
         self._answer(self._current, decision)
 
     @Slot()
     def skip(self):
         if self._current is not None:
             self._answer(self._current, Decision("skip"))
+
+    @Slot()
+    def askAgain(self):
+        """Another try at getting more than a guess for the file under review."""
+        if self._current is not None and self._current not in self._busy:
+            self.engine.look_again(self._current)
 
     def _answer(self, item_id, decision):
         if item_id in self._busy:
@@ -319,9 +385,11 @@ class Controller(QObject):
             if decision.action == "delete":
                 name, where = item.name, "Recycle Bin" + (", you already have it" if item.original else "")
             else:
-                name, where = decision.filename, self.folderLabel(decision.folder)
-                if item.suggestion.action == classify.NEW_FOLDER:
+                name, where = decision.filename, self.folderLabel(decision.destination)
+                if decision.new_subfolder:
                     where = f"New: {where}"
+                elif decision.rename_folder_to:
+                    where += f", renamed to {decision.rename_folder_to}"
             lines.append({"id": number, "kind": item.kind, "name": name, "where": where})
         return {"files": lines, "remaining": len(self._ready) - len(lines)}
 
@@ -336,23 +404,39 @@ class Controller(QObject):
 
     @Slot()
     def undoLast(self):
-        for entry_id in reversed(self._undoable):
-            self.engine.undo(entry_id, ask_again=True)
-        self._undoable = []
-        self.changed.emit()
+        entries, self._undoable = self._undoable, []
+        self._undo(reversed(entries), ask_again=True)
 
     @Slot(int)
     def undo(self, entry_id):
         self._undoable = [other for other in self._undoable if other != entry_id]
-        self.engine.undo(entry_id)
+        self._undo([entry_id])
+
+    def _undo(self, entries, ask_again=False):
+        if not self._undoing:
+            self._undone = {}
+        for entry_id in entries:
+            self._undoing.add(entry_id)
+            self._undo_errors.pop(entry_id, None)
+            self.engine.undo(entry_id, ask_again)
+        self.changed.emit()
 
     # -- folders ------------------------------------------------------------
 
     @Slot(str, result=str)
     def folderLabel(self, path):
         """A folder as "Documents › Finance", starting at the library folder."""
-        label = classify.folder_labels([path], [*self.settings.library_folders, self.settings.watch_folder])[0]
-        return label.rstrip("\\").replace("\\", " › ")
+        return classify.readable(path, [*self.settings.library_folders, self.settings.watch_folder])
+
+    @Property(int, notify=foldersChanged)
+    def folderRevision(self):
+        """Changes whenever `matchFolders` has something new to say."""
+        return self._folder_revision
+
+    @Slot()
+    def refreshFolders(self):
+        """Notice folders the user has made in the meantime."""
+        self.engine.refresh_folders()
 
     @Slot(str, result="QVariantList")
     def matchFolders(self, query):
@@ -364,7 +448,7 @@ class Controller(QObject):
             name = os.path.basename(path).lower()
             if wanted in path.lower():
                 ranked.append((not name.startswith(wanted), wanted not in name, len(ranked), path))
-        matches = [entry[-1] for entry in (sorted(ranked) if wanted else ranked)[:MATCHES]]
+        matches = [entry[-1] for entry in (sorted(ranked) if wanted else ranked)]
         return [{"path": path, "label": picker_label(path, query), "parent": self.folderLabel(os.path.dirname(path)),
                  "root": any(same_path(path, root) for root in self.settings.library_folders)} for path in matches]
 
@@ -379,9 +463,20 @@ class Controller(QObject):
 
     # -- history ------------------------------------------------------------
 
-    def _load_history(self):
-        self._history = [self._describe(entry) for entry in self._store.history()]
-        self.historyChanged.emit()
+    def _look_at_the_date(self):
+        """What was filed today was filed yesterday from midnight on."""
+        if date.today() != self._today:
+            self._today = date.today()
+            self._on_history()
+
+    def _entries(self):
+        if self._rows is None:
+            try:
+                self._rows = self._store.history()
+            except sqlite3.Error:
+                log.exception("Couldn't read the history")
+                self._rows = []
+        return self._rows
 
     def _describe(self, entry):
         source, destination = entry["source"], entry["destination"] or ""
@@ -394,17 +489,19 @@ class Controller(QObject):
             "where": self.folderLabel(os.path.dirname(destination)) if moved else
             {"deleted": "Recycle Bin", "skipped": "Left where it was", "failed": "Not moved"}.get(entry["action"], ""),
             "when": when(entry["at"]), "reason": entry["error"] or entry["reason"], "undone": bool(entry["undone"]),
-            "undoable": entry["action"] in ("moved", "deleted") and bool(destination) and not entry["undone"],
+            "undoable": can_be_undone(entry), "problem": self._undo_errors.get(entry["id"], ""),
             "path": source if entry["undone"] or not moved else destination,
         }
 
     @Property("QVariantList", notify=historyChanged)
     def history(self):
+        if self._history is None:
+            self._history = [self._describe(entry) for entry in self._entries()]
         return self._history
 
     @Property("QVariantList", notify=historyChanged)
     def recent(self):
-        return [entry for entry in self._history if entry["undoable"]][:RECENT]
+        return [self._describe(entry) for entry in islice(filter(can_be_undone, self._entries()), RECENT)]
 
     # -- duplicates ---------------------------------------------------------
 
@@ -430,12 +527,14 @@ class Controller(QObject):
         self._set_scan(done=done, total=total)
 
     def _on_scan_finished(self, groups, files, online_only):
-        self._set_scan(state="done", files=files, onlineOnly=online_only, groups=[
-            {"size": group.size, "sizeText": format_size(group.size), "kind": kind_of(group.files[0]),
-             "name": os.path.basename(group.files[0]),
-             "files": [{"path": path, "name": os.path.basename(path),
-                        "where": self.folderLabel(os.path.dirname(path))} for path in group.files]}
-            for group in groups])
+        def show(group):
+            surplus = set(group.surplus(self.settings.watch_folder))
+            return {"size": group.size, "sizeText": format_size(group.size), "kind": kind_of(group.files[0]),
+                    "name": os.path.basename(group.files[0]),
+                    "files": [{"path": path, "name": os.path.basename(path), "surplus": path in surplus,
+                               "where": self.folderLabel(os.path.dirname(path))} for path in group.files]}
+
+        self._set_scan(state="done", files=files, onlineOnly=online_only, groups=[show(group) for group in groups])
 
     def _on_scan_stopped(self, problem):
         # Back to what the scan before found, if there was one.
@@ -480,7 +579,7 @@ class Controller(QObject):
             models.insert(0, {"id": s.model, "name": s.model, "about": "From your settings"})
         return {
             "watchFolder": s.watch_folder, "libraryFolders": s.library_folders, "model": s.model, "models": models,
-            "theme": s.theme, "popup": s.popup, "hasKey": bool(secrets.read_api_key()),
+            "theme": s.theme, "popup": s.popup, "hasKey": bool(secrets.read_api_key()), "signIn": s.sign_in,
             "autostart": system.starts_with_windows(), "version": __version__,
         }
 
@@ -497,8 +596,8 @@ class Controller(QObject):
             system.start_with_windows(value)
         else:
             setattr(self.settings, name, value)
-        self._save(restart_engine=name == "model")
-        if name == "model":
+        self._save(restart_engine=name in ("model", "sign_in"))
+        if name in ("model", "sign_in"):
             self.checkClaude()
         elif name == "theme":
             self.darkChanged.emit()
@@ -523,15 +622,30 @@ class Controller(QObject):
 
     @Slot(str, result=str)
     def saveKey(self, key):
-        """Store the API key, or remove it if empty. Returns what went wrong."""
+        """Store the API key. Returns what went wrong."""
+        # Copied from an e-mail, it can have a line break in the middle.
+        key = "".join(ch for ch in key if "!" <= ch <= "~")
+        if not key:
+            return "Paste your API key here first."
+        problem = self._keep_key(key)
+        if not problem:
+            self.checkClaude()
+        return problem
+
+    @Slot(result=str)
+    def removeKey(self):
+        """From then on Claude isn't used, even if other programs on this
+        computer have a way to. Returns what went wrong."""
+        self.settings.sign_in = False
+        return self._keep_key("")
+
+    def _keep_key(self, key):
         try:
-            secrets.write_api_key(key.strip())
+            secrets.write_api_key(key)
         except OSError:
             log.exception("Couldn't store the API key")
             return "Windows Credential Manager didn't accept the key."
         self._save(restart_engine=True)
-        if key.strip():
-            self.checkClaude()
         return ""
 
     def _check_once(self):
@@ -599,6 +713,15 @@ class Controller(QObject):
     @Slot()
     def quit(self):
         self.quitRequested.emit()
+
+
+def can_be_undone(entry):
+    return entry["action"] in ("moved", "deleted") and bool(entry["destination"]) and not entry["undone"]
+
+
+def last_part(folder):
+    """What a folder is called. For a whole drive, that's its letter."""
+    return os.path.basename(folder) or folder
 
 
 def plural(count, one, many=None):

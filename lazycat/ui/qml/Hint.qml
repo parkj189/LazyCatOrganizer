@@ -15,6 +15,7 @@ T.ToolTip {
     implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     contentItem: Text {
         id: words
+        textFormat: Text.PlainText
         text: hint.text
         color: Theme.text
         font.pixelSize: 12

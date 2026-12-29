@@ -57,6 +57,11 @@ class App(QObject):
         self._place_panel()
         self._save_position = QTimer(self, singleShot=True, interval=600)
         self._save_position.timeout.connect(self._remember_position)
+        self._news = []  # names of files to send a notification about
+        self._notify = QTimer(self, singleShot=True, interval=1500)
+        self._notify.timeout.connect(self._show_news)
+        self._show_later = QTimer(self, singleShot=True, interval=5000)
+        self._show_later.timeout.connect(self._call_for_attention)
         self.panel.xChanged.connect(self._save_position.start)
         self.panel.yChanged.connect(self._save_position.start)
 
@@ -120,18 +125,29 @@ class App(QObject):
             self._tray.showMessage(APP_NAME, "I'm still watching from down here. Click my icon to bring me back.",
                                    self._tray.icon())
 
-    def _call_for_attention(self):
+    def _call_for_attention(self, name=""):
         """A file needs an answer. Show up without taking the keyboard away
         from whatever the user is doing, and not at all over a presentation."""
-        controller = self.controller
-        if self._panel_open() or controller.phase != "review":
+        if self._panel_open() or self.controller.phase != "review":
             return
-        if not controller.settings.popup:
-            self._tray.showMessage("Where should this go?", controller.card.get("name", ""), self._tray.icon())
+        if not self.controller.settings.popup:
+            if name:
+                self._news.append(name)
+                if not self._notify.isActive():
+                    self._notify.start()
         elif system.may_interrupt():
             self.show_panel(activate=False)
         else:
-            QTimer.singleShot(5000, self._call_for_attention)
+            self._show_later.start()
+
+    def _show_news(self):
+        """One notification for all the files that came within a moment."""
+        names, self._news = self._news, []
+        if self._panel_open() or self.controller.phase != "review":
+            return
+        title = "Where should this go?" if len(names) == 1 else f"{len(names)} files need an answer"
+        self._tray.showMessage(title, names[0] + (f" and {len(names) - 1} more" if names[1:] else ""),
+                               self._tray.icon())
 
     # -- the big window -----------------------------------------------------
 
@@ -142,6 +158,8 @@ class App(QObject):
         if not self._dashboard.isVisible():
             self._dashboard.show()
             self._update_title_bar()
+        # Back from the taskbar, and maximized if it was.
+        self._dashboard.setWindowStates(self._dashboard.windowStates() & ~Qt.WindowState.WindowMinimized)
         self._dashboard.raise_()
         self._dashboard.requestActivate()
 
@@ -194,6 +212,9 @@ class App(QObject):
             self.show_panel()
         # Let the first frame appear before the disk gets busy.
         QTimer.singleShot(0, self.controller.start)
+        if self._store.was_damaged:
+            self._tray.showMessage(APP_NAME, "The file with the history was damaged, so I had to start a new one. Your "
+                                             "files aren't affected.", self._tray.icon())
 
     def stop(self):
         self._tray.hide()
@@ -222,6 +243,17 @@ def make_application():
 
 
 def main(arguments):
+    try:
+        return run(quiet="--quiet" in arguments)
+    except Exception as problem:
+        # There is no console, so the app would just not appear.
+        log.exception("The app couldn't start")
+        system.message_box(f"{APP_NAME} can't start: {problem}\n\n"
+                           f"The details are in %LOCALAPPDATA%\\{APP_NAME}\\logs.")
+        return 1
+
+
+def run(quiet):
     configure()
     instance = system.SingleInstance()
     if not instance.is_first:
@@ -239,7 +271,7 @@ def main(arguments):
             store.import_legacy(folder / "organizer_log")
             break
     app = App(qt, settings_module.load(), store)
-    app.start(instance, quiet="--quiet" in arguments)
+    app.start(instance, quiet)
     code = qt.exec()
     app.stop()
     store.close()

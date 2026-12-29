@@ -4,10 +4,11 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from conftest import write
+from conftest import record, write
 
 from lazycat.core import secrets, settings
 from lazycat.core.settings import Settings
+from lazycat.core.store import Store
 
 # The real functions; conftest puts a stand-in in their place for each test.
 read_api_key, write_api_key = secrets.read_api_key, secrets.write_api_key
@@ -91,8 +92,8 @@ def test_connections_are_closed_with_their_threads(store):
 
 
 def test_history(store):
-    first = store.record("moved", "C:\\In\\Tracker_1.xlsx", "C:\\Docs\\T\\Tracker_1.xlsx", "why")
-    store.record("moved", "C:\\In\\Tracker_2.xlsx", "C:\\Docs\\U\\Tracker_2.xlsx")
+    first = record(store, "moved", "C:\\In\\Tracker_1.xlsx", "C:\\Docs\\T\\Tracker_1.xlsx", "why")
+    record(store, "moved", "C:\\In\\Tracker_2.xlsx", "C:\\Docs\\U\\Tracker_2.xlsx")
     assert [entry["reason"] for entry in store.history()] == ["", "why"]
     series = "tracker #.xlsx"
     assert store.folders_for_series(series) == ["C:\\Docs\\U", "C:\\Docs\\T"]
@@ -102,8 +103,8 @@ def test_history(store):
 
 
 def test_renaming_a_folder_updates_history(store):
-    inside = store.record("moved", "C:\\In\\a.txt", "C:\\Docs\\New\\sub\\a.txt")
-    neighbour = store.record("moved", "C:\\In\\b.txt", "C:\\Docs\\Newer\\b.txt")
+    inside = record(store, "moved", "C:\\In\\a.txt", "C:\\Docs\\New\\sub\\a.txt")
+    neighbour = record(store, "moved", "C:\\In\\b.txt", "C:\\Docs\\Newer\\b.txt")
     store.add_own_folder("C:\\Docs\\New")
     store.add_own_folder("C:\\Docs\\New\\sub")
     store.folder_renamed("C:\\Docs\\New", "C:\\Docs\\Invoices")
@@ -133,3 +134,60 @@ def test_old_history_is_imported_once(store, tmp_path):
     assert (newest["action"], oldest["action"], oldest["undone"]) == ("skipped", "moved", 1)
     assert oldest["source"] == "C:\\Users\\me\\Downloads\\a.docx"
     assert store.own_folders() == {os.path.normcase("C:\\Docs\\Notes")}
+
+
+def test_unfinished_entries_do_not_show(store, home):
+    entry_id = store.begin("C:\\In\\a.txt", "why")
+    assert store.history() == []
+    store.complete(entry_id, "moved", "C:\\Docs\\a.txt", born=5)
+    assert (store.history()[0]["action"], store.history()[0]["born"]) == ("moved", 5)
+    store.begin("C:\\In\\b.txt")
+    again = Store(home / "test.db")
+    assert again.db.execute("SELECT count(*) FROM history").fetchone()[0] == 1
+    again.close()
+
+
+def test_a_database_from_the_version_before(home):
+    old = sqlite3.connect(home / "old.db")
+    old.execute("CREATE TABLE history(id INTEGER PRIMARY KEY, at REAL NOT NULL, action TEXT NOT NULL, source TEXT NOT "
+                "NULL, destination TEXT, reason TEXT NOT NULL DEFAULT '', error TEXT, series TEXT, folder_was TEXT, "
+                "undone INTEGER NOT NULL DEFAULT 0)")
+    old.execute("INSERT INTO history(at, action, source, destination) VALUES(1, 'moved', 'C:\\a', 'C:\\b')")
+    old.commit(), old.close()
+    store = Store(home / "old.db")
+    assert store.history()[0]["born"] is None and not store.was_damaged
+    store.close()
+
+
+@pytest.mark.parametrize("damage", ["beginning", "middle", "not a database"])
+def test_a_damaged_database_is_set_aside(home, damage):
+    path = home / "app.db"
+    store = Store(path)
+    for number in range(400):
+        record(store, "moved", f"C:\\In\\Tracker {number}.xlsx", f"C:\\Docs\\Tracker {number}.xlsx")
+    store.db.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    store.close()
+    data = bytearray(path.read_bytes())
+    if damage == "beginning":
+        data[:4096] = b"\0" * 4096
+    elif damage == "middle":
+        data[8192:-4096] = os.urandom(len(data) - 12288)
+    else:
+        data = b"something else entirely " * 1000
+    path.write_bytes(data)
+    store = Store(path)
+    assert store.was_damaged and store.history() == []
+    record(store, "skipped", "C:\\In\\a.txt")
+    store.close()
+    aside = [name for name in os.listdir(home) if name.startswith("app.damaged-") and name.endswith(".db")]
+    assert len(aside) == 1 and (home / aside[0]).read_bytes() == data
+    store = Store(path)
+    assert not store.was_damaged and len(store.history()) == 1
+    store.close()
+
+
+def test_folders_in_the_settings_belong_to_the_user(store):
+    for path in ("C:\\Docs", "C:\\Docs\\Work", "C:\\Docs\\Work\\2026", "C:\\Docs\\Other"):
+        store.add_own_folder(path)
+    store.disown(["c:\\docs\\work"])
+    assert store.own_folders() == {"c:\\docs\\work\\2026", "c:\\docs\\other"}

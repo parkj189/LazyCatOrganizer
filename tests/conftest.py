@@ -7,6 +7,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+# Off-screen, Qt would otherwise use a font of its own that is twice as wide.
+os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ["SystemRoot"], "Fonts"))
 
 from lazycat.core import actions, inbox, secrets  # noqa: E402
 from lazycat.core.store import Store  # noqa: E402
@@ -25,6 +27,20 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setattr(secrets, "read_api_key", lambda: key["value"])
     monkeypatch.setattr(secrets, "write_api_key", lambda value: key.update(value=value))
     return folder
+
+
+@pytest.fixture(scope="session")
+def qt():
+    """The one Qt application there can be in a process."""
+    from PySide6.QtGui import QFont
+
+    from lazycat.ui.app import make_application
+
+    application = make_application()
+    font = application.font()
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    application.setFont(font)  # text as wide as on a real screen, and not rounded to whole pixels
+    return application
 
 
 @pytest.fixture
@@ -69,6 +85,12 @@ def write(path, content="x"):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
     return str(path)
+
+
+def record(store, action, source, destination=None, reason="", **details):
+    entry_id = store.begin(source, reason)
+    store.complete(entry_id, action, destination, **details)
+    return entry_id
 
 
 def wait_for(condition, seconds=8.0):

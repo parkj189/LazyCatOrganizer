@@ -9,25 +9,30 @@ Item {
     readonly property bool scanning: result.state === "scanning"
     property var chosen: ({})  // path -> true for every copy to delete
     property bool confirming: false
+    property bool armed: false  // so that a double click doesn't count as the answer, too
     property bool awaiting: false  // the result of a scan, as opposed to the same one with a few copies less
 
     readonly property var totals: {
-        let files = 0, bytes = 0
-        for (const group of result.groups)
+        let files = 0, bytes = 0, extra = 0
+        for (const group of result.groups) {
+            extra += group.files.length - 1
             for (const file of group.files)
                 if (chosen[file.path]) {
                     files += 1
                     bytes += group.size
                 }
-        return { files: files, bytes: bytes }
+        }
+        return { files: files, bytes: bytes, extra: extra }
     }
 
-    // Suggest keeping the first of each group, which is the filed or oldest one.
-    function suggest() {
+    // Tick what is surely surplus, or everything but the first of each group,
+    // which is the filed or oldest one.
+    function select(everything) {
         const picks = {}
         for (const group of result.groups)
             for (const file of group.files.slice(1))
-                picks[file.path] = true
+                if (everything || file.surplus)
+                    picks[file.path] = true
         chosen = picks
     }
     function count(number) { return number === 1 ? "1 file" : `${number.toLocaleString(Qt.locale(), "f", 0)} files` }
@@ -39,7 +44,10 @@ Item {
         const cloud = result.onlineOnly ? ` Left out because they are only online: ${result.onlineOnly}.` : ""
         const found = result.groups.length === 1 ? " One of them has copies."
             : result.groups.length ? ` ${result.groups.length} of them have copies.` : " No duplicates."
-        return `${count(result.files)} checked.` + found + cloud
+        const away = App.missing.length ? ` Not searched because it isn't there: ${App.missing.map(folder => folder.split("\\").pop() || folder).join(", ")}.` : ""
+        const ticks = result.groups.some(group => group.files.slice(1).some(file => file.surplus))
+            ? ` Ticked are only copies in ${App.folderLabel(App.options.watchFolder)} and ones named like a copy, such as “Report (1)”.` : ""
+        return `${count(result.files)} checked.` + found + cloud + away + ticks
     }
 
     onResultChanged: {
@@ -48,14 +56,24 @@ Item {
             confirming = false
         } else if (awaiting) {
             awaiting = false
-            suggest()
+            select(false)
         }
+    }
+    onConfirmingChanged: {
+        armed = false
+        arming.restart()
+    }
+    onVisibleChanged: if (!visible) confirming = false
+    Timer {
+        id: arming
+        interval: 600
+        onTriggered: duplicates.armed = true
     }
     Component.onCompleted: {
         if (result.state === "idle")
             App.scan()
         else
-            suggest()
+            select(false)
         awaiting = result.state === "scanning"
     }
 
@@ -153,7 +171,7 @@ Item {
                         }
                         Label { text: copy.unwanted ? "" : "Stays"; color: Theme.good }
                         GlyphButton {
-                            opacity: over.hovered ? 1 : 0
+                            opacity: over.hovered || activeFocus ? 1 : 0
                             glyph: "\uE838"
                             text: "Show in folder"
                             onClicked: App.reveal(copy.modelData.path)
@@ -176,12 +194,18 @@ Item {
             spacing: 8
             Label {
                 Layout.fillWidth: true
-                text: duplicates.confirming
+                text: duplicates.result.state === "removing" ? "Moving them to the Recycle Bin…" : duplicates.confirming
                     ? `Move ${duplicates.count(duplicates.totals.files)} to the Recycle Bin? Right before that, each one is compared once more with the copy that stays.`
                     : `${duplicates.count(duplicates.totals.files)} selected, ${App.sizeText(duplicates.totals.bytes)}`
                 color: Theme.text
                 font.pixelSize: 13
                 wrapMode: Text.Wrap
+            }
+            LinkButton {
+                visible: !duplicates.confirming && duplicates.totals.files < duplicates.totals.extra
+                enabled: duplicates.result.state !== "removing"
+                text: "Tick all copies"
+                onClicked: duplicates.select(true)
             }
             PushButton {
                 visible: duplicates.confirming
@@ -191,6 +215,7 @@ Item {
             PushButton {
                 primary: true
                 enabled: duplicates.totals.files > 0 && duplicates.result.state !== "removing"
+                    && (duplicates.armed || !duplicates.confirming)
                 text: duplicates.confirming ? "Move them" : "Move to Recycle Bin"
                 onClicked: {
                     if (duplicates.confirming)

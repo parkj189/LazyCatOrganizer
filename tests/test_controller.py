@@ -5,7 +5,6 @@ from datetime import datetime, timedelta
 
 import pytest
 from conftest import wait_for, write
-from PySide6.QtWidgets import QApplication
 from test_engine import FakeClaude
 
 from lazycat.core import engine as engine_module
@@ -14,11 +13,6 @@ from lazycat.core.settings import Settings
 from lazycat.ui import controller as controller_module
 from lazycat.ui import system
 from lazycat.ui.controller import Controller, picker_label, when
-
-
-@pytest.fixture(scope="session")
-def qt():
-    return QApplication.instance() or QApplication([])
 
 
 class Desk:
@@ -57,6 +51,10 @@ class Desk:
 
     def approve(self, **changes):
         self.app.approve(self.choice(**changes))
+        self.until(lambda: not self.app._busy)
+
+    def approve_all(self):
+        self.app.approveAll([line["id"] for line in self.app.plan()["files"]])
         self.until(lambda: not self.app._busy)
 
 
@@ -109,7 +107,13 @@ def test_changes_by_the_user_count(desk):
     assert (desk.documents / "Italy" / "Rome" / "Plan.txt").exists()
     entry = desk.app.history[0]
     assert entry["oldName"] == "Trips plan.txt" and entry["where"] == "Documents › Italy › Rome"
-    assert entry["reason"].startswith("Your choice. The suggestion was Documents\\Trips")
+    assert entry["reason"].startswith("Your choice. The suggestion was Documents › Trips")
+
+
+def test_a_typed_name_keeps_its_ending(desk):
+    desk.download("Trips plan.txt")
+    desk.approve(filename="Plan v1.2")
+    assert (desk.trips / "Plan v1.2.txt").exists()
 
 
 def test_bad_input_is_refused(desk):
@@ -160,6 +164,41 @@ def test_approve_all_does_what_the_list_said(desk):
     desk.until(lambda: len(os.listdir(desk.downloads)) == 5)
 
 
+def test_approve_all_mentions_that_a_folder_gets_another_name(desk, monkeypatch):
+    desk.store.add_own_folder(str(desk.trips))
+    ask = FakeClaude.ask
+    monkeypatch.setattr(FakeClaude, "ask", lambda self, request: ask(self, request) | {"rename_folder_to": "Travel"})
+    desk.download("Trips plan.txt")
+    assert [line["where"] for line in desk.app.plan()["files"]] == ["Documents › Trips, renamed to Travel"]
+
+
+def test_undoing_several_of_which_one_is_gone(desk):
+    app = desk.app
+    for number in range(3):
+        desk.download(f"Trips {number}.txt")
+    desk.approve_all()
+    (desk.trips / "Trips 1.txt").unlink()
+    app.undoLast()
+    desk.until(lambda: not app._undoing)
+    assert app.status.startswith("1 of 3 couldn't be put back. ") and len(os.listdir(desk.downloads)) == 2
+    entry, = [entry for entry in app.history if entry["problem"]]
+    assert entry["name"] == "Trips 1.txt" and entry["undoable"]
+
+
+def test_the_lists_follow_at_their_own_pace(desk):
+    app, signals = desk.app, []
+    desk.settle(0.4)
+    app.historyChanged.connect(lambda: signals.append(len(app.history)))
+    for _ in range(20):
+        app._on_history()
+    app._look_at_the_date()
+    desk.settle(0.5)
+    assert len(signals) == 1
+    app._today -= timedelta(days=1)  # and then it's midnight: "14:05" has to become "Yesterday 14:05"
+    app._look_at_the_date()
+    desk.until(lambda: len(signals) == 2)
+
+
 def test_a_failure_stays_on_the_card(desk):
     app = desk.app
     path = desk.download("Trips plan.txt")
@@ -202,13 +241,25 @@ def test_trouble_with_claude(desk):
     assert desk.app.claude["needsSettings"] and "API key" in desk.app.claude["text"]
 
 
+def test_asking_claude_again(desk):
+    app, called = desk.app, []
+    app.needsAnswer.connect(called.append)
+    FakeClaude.fail = "busy"
+    desk.download("Trips plan.txt")
+    assert app.card["source"] == "offline"
+    FakeClaude.fail = None
+    app.askAgain()
+    desk.until(lambda: app.phase == "review" and app.card["source"] == "claude")
+    assert called == ["Trips plan.txt"]  # it's the same file, so nobody is called for it twice
+
+
 def test_replacing_the_key_while_a_file_is_waiting(desk):
     app = desk.app
     FakeClaude.fail = "key"
     desk.download("Trips plan.txt")
     FakeClaude.delay = 0.3
     app.approve(desk.choice(folder="", filename=""))  # refused, so nothing is under way
-    app.saveKey("good key")
+    app.saveKey("good-key")
     app.approve(desk.choice())  # this can come too late: the file may be getting a second look by now
     desk.until(lambda: app.phase != "review")
     if app.phase == "thinking":
@@ -247,8 +298,9 @@ def test_the_connection_to_claude(desk):
     FakeClaude.fail = None
     desk.download("Trips plan.txt")
     assert app.claude["text"] == "Connected."
-    app.saveKey("")
+    app.removeKey()
     desk.until(lambda: app.claude["state"] == "")  # another key, or none, is another story
+    assert not app.settings.sign_in  # nor is Claude used in some other way
 
 
 def test_a_missing_key_is_noticed_during_setup(make_desk):
@@ -270,6 +322,21 @@ def test_a_duplicate(desk):
     card = desk.app.card
     assert card["action"] == "delete" and card["originalLabel"] == "Documents › Trips › old.bin"
     assert card["folder"] == str(desk.trips)  # what the picker starts with if the user keeps it
+
+
+def test_a_library_folder_that_is_away(desk, monkeypatch):
+    app, away = desk.app, desk.documents.with_name("Away")
+    monkeypatch.setattr(engine_module, "CHECK_MISSING", 0.2)
+    desk.documents.rename(away)
+    app.refreshFolders()
+    desk.until(lambda: app.stranded)
+    assert app.missing == [str(desk.documents)] and app.status == "Can't find Documents"
+    write(desk.downloads / "Trips plan.txt", "x")
+    desk.settle(0.6)
+    assert app.phase == "idle" and app.status == "Can't find Documents"  # it isn't "Looking at" anything
+    away.rename(desk.documents)
+    desk.until(lambda: app.phase == "review")
+    assert app.missing == [] and app.card["folder"] == str(desk.trips)
 
 
 def test_pausing(desk):
@@ -307,8 +374,10 @@ def test_options_are_kept(desk, home, monkeypatch):
     assert app.dark and calls == [True] and app.claude["state"] == "checking"
     saved = json.loads((home / "settings.json").read_text(encoding="utf-8"))
     assert (saved["theme"], saved["popup"], saved["model"]) == ("dark", False, "claude-haiku-5-5")
-    assert not app.options["hasKey"] and app.saveKey(" secret ") == ""
+    assert not app.options["hasKey"] and app.saveKey(" sec\r\nret\u200b ") == ""
+    assert controller_module.secrets.read_api_key() == "secret"
     assert app.options["hasKey"] and "secret" not in (home / "settings.json").read_text(encoding="utf-8")
+    assert app.saveKey(" \n") and app.options["hasKey"]  # pressing Enter in an empty box doesn't delete anything
 
 
 def test_duplicate_scan(desk):
@@ -320,6 +389,7 @@ def test_duplicate_scan(desk):
     group, = app.duplicates["groups"]
     assert group["size"] == 1200 and {file["where"] for file in group["files"]} == {
         "Documents", "Documents › Trips", "Downloads"}
+    assert [file["where"] for file in group["files"] if file["surplus"]] == ["Downloads"]
     paths = [file["path"] for file in group["files"]]
     app.removeCopies(paths)  # all of them: refused, one has to stay
     desk.until(lambda: app.duplicates["state"] == "done")
@@ -352,6 +422,12 @@ def test_folder_search(desk):
     assert labels("nothing like it") == []
     assert app.matchFolders("")[0]["root"] and not app.matchFolders("trips")[0]["root"]
     assert app.matchFolders("inv")[0]["parent"] == "Documents › Finance"
+    before = app.folderRevision
+    for number in range(40):  # made while the list is open
+        (desk.documents / f"Area {number}").mkdir()
+    app.refreshFolders()
+    desk.until(lambda: app.folderRevision > before)
+    assert len(labels("")) == 44 and len(labels("area")) == 40
 
 
 @pytest.mark.parametrize("query, label", [

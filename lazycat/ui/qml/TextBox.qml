@@ -7,6 +7,18 @@ T.TextField {
     property string problem: ""
     property string glyph: ""
     readonly property string purpose: label || placeholderText
+    // The area this box scrolls in, if it does. Once a box is completely out of
+    // sight, Qt's software renderer forgets to cut off its text, which then
+    // shows up on top of something else.
+    property Flickable view: null
+    readonly property bool inView: {
+        if (!view)
+            return true
+        void view.contentHeight, y, parent?.y  // look again when things move
+        const top = mapToItem(view.contentItem, 0, 0).y - view.contentY
+        return top + height > 0 && top < view.height
+    }
+    opacity: inView ? 1 : 0
 
     implicitHeight: 32
     implicitWidth: 120
@@ -25,6 +37,7 @@ T.TextField {
     clip: true
 
     Text {
+        textFormat: Text.PlainText
         visible: !box.length && !box.preeditText
         text: box.placeholderText
         font: box.font
@@ -34,6 +47,7 @@ T.TextField {
         anchors { fill: parent; leftMargin: box.leftPadding; rightMargin: box.rightPadding }
     }
     Text {
+        textFormat: Text.PlainText
         visible: box.glyph !== ""
         text: box.glyph
         font.family: Theme.icons

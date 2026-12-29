@@ -151,12 +151,12 @@ class Choreographer:
                 return  # it was one too many to be on stage
             flyer = self._newcomer(number, self.star.kind)
             self._flyers.append(flyer)
-        if how == GOAL:
+        if how == GOAL and len(self._to_goal) < SHOWN:
             flyer.plan = "queue"
             self._to_goal.append(flyer)
         elif how == AWAY:
             flyer.plan = "leave"
-        else:
+        else:  # gone, or one too many to wait for the goal
             self._flyers.remove(flyer)
             self._puff(flyer.x, flyer.y)
 

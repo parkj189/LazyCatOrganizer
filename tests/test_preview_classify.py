@@ -3,10 +3,11 @@ import tracemalloc
 import zipfile
 
 import pytest
-from conftest import write
-from pypdf import PdfWriter
+from conftest import record, write
+from pypdf import PageObject, PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from lazycat.core import classify
+from lazycat.core import classify, preview
 from lazycat.core.classify import ASK, DELETE, MOVE, NEW_FOLDER, best_guess, folder_labels, from_experience, read_answer
 from lazycat.core.preview import IMAGE_EDGE, TEXT_LIMIT, Preview, read_preview
 
@@ -62,6 +63,52 @@ def test_zip(tmp_path):
     assert read_preview(path).text == "Contains:\nsrc/main.py\nREADME.md"
 
 
+def test_only_the_beginning_is_unpacked(tmp_path, monkeypatch):
+    """A file of 1 MB can be made to unpack to gigabytes."""
+    monkeypatch.setattr(preview, "_UNPACK_LIMIT", 50_000)
+    filler = "<w:p/>" * 20_000
+    path = archive(tmp_path / "a.docx", {
+        "word/document.xml": f"<w:document {W}><w:p><w:t>Start</w:t></w:p>{filler}<w:t>End</w:t></w:document>"})
+    assert read_preview(path).text == "Start"
+    # And if there is no end to a single piece of text
+    path = archive(tmp_path / "b.docx", {"word/document.xml": f"<w:document {W}><w:t>{'a' * 99_000}</w:t></w:document>"})
+    assert read_preview(path) == Preview("b.docx", os.path.getsize(path))
+
+
+def pdf(path, *pages):
+    """Every page is a list of lines."""
+    writer = PdfWriter()
+    font = DictionaryObject({NameObject("/Type"): NameObject("/Font"), NameObject("/Subtype"): NameObject("/Type1"),
+                             NameObject("/BaseFont"): NameObject("/Helvetica")})
+    for lines in pages:
+        page = writer.add_blank_page(600, 800)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})})
+        content = DecodedStreamObject()
+        content.set_data("\n".join(f"BT /F1 9 Tf 50 {790 - 10 * number} Td ({line}) Tj ET"
+                                   for number, line in enumerate(lines)).encode("ascii"))
+        page[NameObject("/Contents")] = writer._add_object(content)
+    writer.write(path)
+    return str(path)
+
+
+def test_pdf(tmp_path):
+    path = pdf(tmp_path / "a.pdf", ["Rental agreement", "between two people"], ["Second page"], ["Third page"])
+    assert read_preview(path).text.split("\n") == ["Rental agreement", "between two people", "Second page"]
+
+
+def test_a_crowded_pdf_page_is_not_read_to_its_end(tmp_path, monkeypatch):
+    path, seen = pdf(tmp_path / "a.pdf", [f"Line {number}" for number in range(9000)]), []
+    extract = PageObject.extract_text
+
+    def counted(self, visitor_text):
+        return extract(self, visitor_text=lambda *found: (seen.append(1), visitor_text(*found)))
+
+    monkeypatch.setattr(PageObject, "extract_text", counted)
+    text = read_preview(path).text
+    assert text.startswith("Line 0\nLine 1\n") and 0 <= TEXT_LIMIT - len(text) < 3 and len(seen) < 900
+
+
 def test_big_pdfs_are_not_loaded_as_a_whole(tmp_path):
     path = str(tmp_path / "a.pdf")
     pdf = PdfWriter()
@@ -100,6 +147,9 @@ def test_labels_leave_out_what_is_above_the_library():
     assert folder_labels(folders, roots) == ["Documents", "Documents\\Finance\\2026", "Pictures"]
     roots = ["C:\\A\\Documents", "D:\\B\\Documents", "E:\\"]
     assert folder_labels([*roots, "E:\\Work"], roots) == ["A\\Documents", "B\\Documents", "E:\\", "E:\\Work"]
+    # Downloads can be watched and a library folder as well. It's still only one folder.
+    downloads = "C:\\Users\\someone\\Downloads"
+    assert classify.readable(downloads + "\\New\\a.txt", [downloads, downloads.lower()]) == "Downloads › New › a.txt"
 
 
 def test_request():
@@ -139,18 +189,23 @@ def test_answers_are_checked(tmp_path):
     assert answered(folder=2, rename_folder_to="own").rename_folder_to == ""
     assert answered(folder=1, rename_folder_to="Leases").rename_folder_to == ""
     assert not answered(action=ASK).confident and good.confident
+    # Invisible characters that turn the text around: this would read "Rental cod.exe.pdf".
+    assert answered(filename="Rental \u202efdp.exe.\u202cpdf").filename == "Rental fdp.exe.pdf"
+    assert answered(action=NEW_FOLDER, new_subfolder="Bills\u200b").new_subfolder == "Bills"
 
 
 def test_learning_from_earlier_files(store, tmp_path):
     folder, other = tmp_path / "Trackers", tmp_path / "Other"
     folder.mkdir(), other.mkdir()
-    assert from_experience("Tracker_May.xlsx", store) is None
-    store.record("moved", "C:\\In\\Tracker_April.xlsx", str(folder / "Tracker_April.xlsx"))
-    learned = from_experience("Tracker_May.xlsx", store)
+    roots = [str(tmp_path)]
+    assert from_experience("Tracker_May.xlsx", store, roots) is None
+    record(store, "moved", "C:\\In\\Tracker_April.xlsx", str(folder / "Tracker_April.xlsx"))
+    learned = from_experience("Tracker_May.xlsx", store, roots)
     assert (learned.action, learned.folder, learned.source, learned.confident) == (MOVE, str(folder), "learned", True)
-    assert from_experience("image.png", store) is None
-    store.record("moved", "C:\\In\\Tracker_June.xlsx", str(other / "Tracker_June.xlsx"))
-    assert from_experience("Tracker_May.xlsx", store) is None  # no longer unanimous
+    assert from_experience("Tracker_May.xlsx", store, [str(other)]) is None  # not part of the library any more
+    assert from_experience("image.png", store, roots) is None
+    record(store, "moved", "C:\\In\\Tracker_June.xlsx", str(other / "Tracker_June.xlsx"))
+    assert from_experience("Tracker_May.xlsx", store, roots) is None  # no longer unanimous
 
 
 def test_guessing_offline():

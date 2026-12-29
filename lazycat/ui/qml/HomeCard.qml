@@ -8,6 +8,9 @@ Item {
     readonly property bool thinking: App.phase === "thinking"
     readonly property bool showing: !thinking
 
+    // After an undo the next file moves up, right under a second click.
+    Timer { id: pause; interval: 600 }
+
     ColumnLayout {
         anchors { top: parent.top; left: parent.left; right: parent.right; bottom: links.top; bottomMargin: 6 }
         spacing: 8
@@ -64,11 +67,23 @@ Item {
             onLinkClicked: App.openDashboard("settings")
         }
         Banner {
+            visible: !home.thinking && App.missing.length > 0
+            Layout.fillWidth: true
+            tone: "warn"
+            title: App.missing.length === 1 ? "A folder to sort into isn't there"
+                                            : `${App.missing.length} folders to sort into aren't there`
+            paths: App.missing
+            text: !App.stranded ? "" : App.missing.length === 1 ? "New files wait until it's back."
+                                                                : "New files wait until one of them is back."
+            link: "Settings"
+            onLinkClicked: App.openDashboard("settings")
+        }
+        Banner {
             visible: !home.thinking && !App.reachable
             Layout.fillWidth: true
             tone: "warn"
             title: "The folder to watch isn't there"
-            text: App.options.watchFolder
+            paths: [App.options.watchFolder]
             link: "Settings"
             onLinkClicked: App.openDashboard("settings")
         }
@@ -128,7 +143,11 @@ Item {
                         visible: over.hovered
                         glyph: "\uE7A7"
                         text: "Undo"
-                        onClicked: App.undo(row.modelData.id)
+                        enabled: !pause.running
+                        onClicked: {
+                            pause.start()
+                            App.undo(row.modelData.id)
+                        }
                     }
                     Label {
                         visible: !over.hovered

@@ -21,7 +21,7 @@ Window {
 
     Shortcut {
         sequence: "Esc"
-        onActivated: panel.hideRequested()
+        onActivated: if (!review.back()) panel.hideRequested()
     }
 
     Item {
@@ -72,6 +72,7 @@ Window {
                 text: "Undo"
                 onClicked: App.undoLast()
                 contentItem: Text {
+                    textFormat: Text.PlainText
                     text: "Undo"
                     color: "#ffd18a"
                     font.pixelSize: 13
@@ -97,6 +98,7 @@ Window {
             }
         }
         Label {
+            id: words
             anchors { left: parent.left; leftMargin: 14; right: controls.left; rightMargin: 8; bottom: parent.bottom }
             height: stage.apron
             text: App.status
@@ -105,8 +107,15 @@ Window {
             font.weight: Font.DemiBold
             elide: App.phase === "thinking" ? Text.ElideMiddle : Text.ElideRight  // file names end in what matters
             verticalAlignment: Text.AlignVCenter
+            HoverHandler { id: over }
+            Hint {
+                text: words.text
+                visible: words.truncated && (over.hovered || App.flashing)
+            }
         }
     }
+
+    FocusFollower { item: panel.activeFocusItem }
 
     Rectangle {
         anchors { top: room.bottom; bottom: parent.bottom; left: parent.left; right: parent.right; margins: 12 }
@@ -115,6 +124,7 @@ Window {
         border.color: Theme.line
 
         ReviewCard {
+            id: review
             anchors { fill: parent; margins: 14 }
             visible: App.phase === "review"
         }

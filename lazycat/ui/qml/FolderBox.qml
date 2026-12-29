@@ -24,6 +24,7 @@ T.Button {
     contentItem: Item {
         Text {
             id: words
+            textFormat: Text.PlainText
             text: box.text
             font.pixelSize: 14
             color: Theme.text
@@ -32,6 +33,7 @@ T.Button {
             anchors { fill: parent; leftMargin: 10; rightMargin: 28 }
         }
         Text {
+            textFormat: Text.PlainText
             text: "\uE70D"
             font.family: Theme.icons
             font.pixelSize: 11
@@ -63,10 +65,14 @@ T.Button {
         padding: 6
         focus: true
         // Set once, so that the list doesn't jump around while searching.
-        onAboutToShow: height = Math.min(300, 54 + Math.max(2, App.matchFolders("").length) * 44)
-        onOpened: {
+        onAboutToShow: {
             search.text = ""
+            height = Math.min(300, 54 + Math.max(2, App.matchFolders("").length) * 44)
+        }
+        onOpened: {
             search.forceActiveFocus()
+            rows.choose(box.folder)
+            App.refreshFolders()
         }
         background: Rectangle {
             color: Theme.popup
@@ -75,7 +81,7 @@ T.Button {
         }
         contentItem: Item {
             function pick(index) {
-                const match = rows.model[index]
+                const match = rows.matches[index]
                 if (match) {
                     list.close()
                     box.picked(match.path)
@@ -89,6 +95,7 @@ T.Button {
                 placeholderText: "Search your folders"
                 Keys.onDownPressed: rows.incrementCurrentIndex()
                 Keys.onUpPressed: rows.decrementCurrentIndex()
+                onTextEdited: rows.choose("")
                 Keys.onReturnPressed: parent.pick(rows.currentIndex)
                 Keys.onEnterPressed: parent.pick(rows.currentIndex)
             }
@@ -102,8 +109,22 @@ T.Button {
                 id: rows
                 anchors { top: search.bottom; topMargin: 6; left: parent.left; right: parent.right; bottom: parent.bottom }
                 clip: true
-                model: list.visible ? App.matchFolders(search.text) : []
-                currentIndex: 0
+                property var matches: {
+                    void App.folderRevision
+                    return list.visible ? App.matchFolders(search.text) : []
+                }
+                property string aim  // the folder that Enter would pick
+                onCurrentIndexChanged: aim = matches[currentIndex]?.path ?? ""
+                onMatchesChanged: {
+                    const before = aim
+                    model = matches
+                    choose(before)
+                }
+                function choose(path) {  // or the first one, which is the best match
+                    currentIndex = Math.max(0, matches.findIndex(match => match.path === path))
+                    aim = matches[currentIndex]?.path ?? ""
+                    positionViewAtIndex(currentIndex, ListView.Contain)
+                }
                 boundsBehavior: Flickable.StopAtBounds
                 T.ScrollBar.vertical: Scroller {}
                 delegate: T.ItemDelegate {
@@ -119,6 +140,7 @@ T.Button {
                         leftPadding: 10
                         topPadding: 4
                         Text {
+                            textFormat: Text.PlainText
                             width: row.width - 24
                             text: row.modelData.label
                             font.pixelSize: 14

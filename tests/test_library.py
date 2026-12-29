@@ -172,3 +172,49 @@ def test_files_arriving_together_share_one_walk(library, folders, monkeypatch):
     for name in "abcde":
         library.find_original(write(downloads / name, name * 10), since=arrived)
     assert len(walks) == 1
+
+
+def test_comparing_is_not_in_the_way(tmp_path):
+    """Nobody should have to wait until a big file has been read."""
+    path = write(tmp_path / "a.bin", b"z" * 1000)
+    with library_module._open(path) as file:
+        os.rename(path, tmp_path / "b.bin")
+        assert file.read(4) == b"zzzz"
+        os.remove(tmp_path / "b.bin")
+
+
+def test_folders_that_are_missing(folders):
+    downloads, documents = folders
+    shot = take_snapshot([str(documents), "Q:\\Stick"], str(downloads))
+    assert shot.missing == ["Q:\\Stick"] and shot.folders == [str(documents)]
+
+
+def test_names_nobody_can_open_are_left_out(folders):
+    downloads, documents = folders
+    write(documents / "half \ud83d.txt", "x")
+    os.mkdir(f"\\\\?\\{documents}\\ends in a period.")
+    write(documents / "fine.txt", "x")
+    shot = take_snapshot([str(documents)], str(downloads))
+    os.rmdir(f"\\\\?\\{documents}\\ends in a period.")
+    assert shot.folders == [str(documents)] and names(shot.by_size[1]) == ["fine.txt"]
+
+
+def test_which_copies_are_surplus(library, folders):
+    downloads, documents = folders
+    write(documents / "Albums" / "Best of" / "photo.jpg", b"p" * 50)
+    for path in (documents / "Albums" / "2026" / "photo (1).jpg", documents / "Albums" / "2026" / "photo.jpg",
+                 downloads / "photo.jpg"):
+        time.sleep(0.02)
+        write(path, b"p" * 50)
+    group = library.duplicates()[0][0]
+    assert group.files[0] == str(documents / "Albums" / "Best of" / "photo.jpg")
+    assert sorted(group.surplus(str(downloads))) == [
+        str(documents / "Albums" / "2026" / "photo (1).jpg"), str(downloads / "photo.jpg")]
+
+
+def test_the_one_without_a_copy_mark_is_kept(library, folders):
+    _, documents = folders
+    copy = write(documents / "Report (1).pdf", b"r" * 50)
+    time.sleep(0.02)
+    keep = write(documents / "Report.pdf", b"r" * 50)
+    assert library.duplicates()[0][0].files == (keep, copy)

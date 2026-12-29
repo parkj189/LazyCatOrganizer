@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import threading
 import time
 
@@ -7,6 +8,7 @@ from conftest import wait_for, write
 
 from lazycat.core import classify, secrets
 from lazycat.core import engine as engine_module
+from lazycat.core import library as library_module
 from lazycat.core.actions import Decision
 from lazycat.core.claude import ClaudeError
 from lazycat.core.engine import Engine, suggested_decision
@@ -17,11 +19,11 @@ from lazycat.core.settings import Settings
 class FakeClaude:
     """Files everything under the first folder whose name occurs in the file name.
     Set `fail` to a kind of problem to have every request fail with it, unless
-    the key is "good key"."""
+    the key is "good-key"."""
 
     asked, fail, delay = [], None, 0.0
 
-    def __init__(self, key, model):
+    def __init__(self, key, model, sign_in=True):
         self.key, self.state = key, ""
 
     def warm_up(self):
@@ -30,8 +32,11 @@ class FakeClaude:
     def close(self):
         pass
 
+    def try_again(self):
+        pass
+
     def check(self):
-        self.state = "ok" if self.key == "good key" else FakeClaude.fail or "ok"
+        self.state = "ok" if self.key == "good-key" else FakeClaude.fail or "ok"
 
     def ask(self, request):
         time.sleep(FakeClaude.delay)
@@ -114,7 +119,7 @@ def test_choosing_something_else_is_noted(run):
     item = run.ready("Trips.txt")
     run.engine.answer(item.id, Decision("move", str(run.documents), "Trips.txt"))
     entry = run.finished(1)[2]
-    assert run.store.entry(entry)["reason"] == "Your choice. The suggestion was Documents\\Trips: Because."
+    assert run.store.entry(entry)["reason"] == "Your choice. The suggestion was Documents › Trips: Because."
 
 
 def test_new_folder_then_learned(run):
@@ -234,7 +239,7 @@ def test_new_key_gives_offline_guesses_another_chance(run):
     copy, item = run.ready("copy.bin"), run.ready("Trips.txt")
     assert copy.suggestion.source == "duplicate" and item.suggestion.source == "offline"
     assert run.engine.claude_state == "key"
-    secrets.write_api_key("good key")
+    secrets.write_api_key("good-key")
     run.events.clear()
     run.engine.use(run.engine.settings)
     wait_for(lambda: run.of("ready"))
@@ -278,7 +283,7 @@ def test_changing_the_key_cuts_a_request_short(run, monkeypatch):
     answer = FakeClaude.ask
 
     def ask(self, request):
-        if self.key == "good key":
+        if self.key == "good-key":
             return answer(self, request)
         asking.set()
         closed.wait(5)
@@ -289,7 +294,7 @@ def test_changing_the_key_cuts_a_request_short(run, monkeypatch):
     run.start()
     write(run.downloads / "Trips.txt", "x")
     asking.wait(5)
-    secrets.write_api_key("good key")
+    secrets.write_api_key("good-key")
     run.engine.use(run.engine.settings)
     assert run.ready("Trips.txt").suggestion.source == "claude" and len(run.of("ready")) == 1
 
@@ -316,10 +321,12 @@ def test_scan_and_remove_copies(run, recycle_bin):
     wait_for(lambda: run.of("scan_finished"))
     groups, files, online_only = run.of("scan_finished")[0]
     assert groups[0].files == (keep, copy) and files == 2 and online_only == 0
-    run.engine.remove_copies([([copy], [keep]), ([keep], [copy])])
+    gone = str(run.documents / "gone.bin")
+    run.engine.remove_copies([([copy], [gone, keep]), ([keep], [copy])])
     wait_for(lambda: run.of("copies_removed"))
     removed, errors = run.of("copies_removed")[0]
     assert removed == [copy] and list(errors) == [keep] and os.path.exists(keep)
+    assert run.store.history()[0]["reason"] == "Same as Documents › a.bin"  # the one that is really there
     run.engine.undo(run.store.history()[0]["id"])
     wait_for(lambda: os.path.exists(copy))
 
@@ -373,3 +380,193 @@ def test_stopping_in_the_middle_of_things(run):
 
 def test_stopping_before_starting(run):
     Engine(Settings(), run.store, run.events.append).stop()
+
+
+def full_disk(*_):
+    raise sqlite3.OperationalError("database or disk is full")
+
+
+full_disk.__name__ = "full_disk"
+
+
+def test_nothing_is_moved_that_cannot_be_noted(run, monkeypatch):
+    run.start()
+    path = write(run.downloads / "Trips.txt", "x")
+    item = run.ready("Trips.txt")
+    with monkeypatch.context() as patch:
+        patch.setattr(run.store, "begin", full_disk)
+        run.engine.answer(item.id, suggested_decision(item))
+        _, outcome, entry = run.finished(1)
+        assert outcome.status == "failed" and "history" in outcome.error and entry is None
+        assert item.state == "ready" and os.path.exists(path)
+    run.engine.answer(item.id, suggested_decision(item))
+    entry = run.finished(2)[2]
+    monkeypatch.setattr(run.store, "mark_undone", full_disk)
+    run.engine.undo(entry)
+    wait_for(lambda: run.of("undone"))
+    assert "history" in run.of("undone")[0][1] and not os.path.exists(path)
+
+
+def test_a_full_disk_does_not_stop_the_readers(run, monkeypatch):
+    run.start()
+    monkeypatch.setattr(run.store, "save_proposal", full_disk)
+    for number in range(5):  # more than there are readers
+        write(run.downloads / f"Trips {number}.txt", str(number))
+        run.ready(f"Trips {number}.txt")
+
+
+def test_a_surprise_does_not_block_the_card(run, monkeypatch):
+    run.start()
+    write(run.downloads / "Trips.txt", "x")
+    item = run.ready("Trips.txt")
+    monkeypatch.setattr(engine_module.actions, "carry_out", lambda *_: 1 / 0)
+    run.engine.answer(item.id, suggested_decision(item))
+    assert "log" in run.finished(1)[1].error and item.state == "ready"
+
+
+def test_the_first_of_two_identical_downloads_is_filed(run, recycle_bin):
+    run.start()
+    write(run.downloads / "Trips.txt", "the same")
+    first = run.ready("Trips.txt")
+    copy = write(run.downloads / "Trips (1).txt", "the same")
+    second = run.ready("Trips (1).txt")
+    assert second.original == first.path
+    run.engine.answer(first.id, suggested_decision(first))
+    filed = run.finished(1)[1].destination
+    assert second.original == filed and second.suggestion.folder == os.path.dirname(filed)
+    moved_on = run.documents / "Somewhere else.txt"  # and the user moves it once more
+    os.rename(filed, moved_on)
+    run.engine.answer(second.id, suggested_decision(second))
+    assert run.finished(2)[1].status == "deleted" and not os.path.exists(copy)
+    assert os.listdir(run.downloads) == []
+
+
+def test_a_copy_that_is_none_any_more(run):
+    original = write(run.documents / "a.txt", "the same")
+    run.start()
+    path = write(run.downloads / "Trips.txt", "the same")
+    item = run.ready("Trips.txt")
+    os.remove(original)
+    run.engine.answer(item.id, suggested_decision(item))
+    assert run.finished(1)[1].outdated and os.path.exists(path)
+    wait_for(lambda: len(run.of("ready")) == 2)
+    assert item.suggestion.folder == str(run.documents / "Trips") and "was kept" in item.error
+
+
+def test_a_folder_renamed_in_explorer(run):
+    run.start()
+    write(run.downloads / "Trips.txt", "x")
+    item = run.ready("Trips.txt")
+    os.rename(run.documents / "Trips", run.documents / "Journeys")
+    run.engine.answer(item.id, suggested_decision(item))
+    assert run.finished(1)[1].outdated
+    wait_for(lambda: len(run.of("ready")) == 2)
+    assert os.listdir(run.documents) == ["Journeys"] and item.suggestion.new_subfolder == "Misc"
+
+
+def test_a_drive_that_comes_later(run, monkeypatch):
+    """The library is on a stick that is plugged in only after the app has started."""
+    monkeypatch.setattr(engine_module, "CHECK_MISSING", 0.2)
+    away = run.documents.with_name("Away")
+    os.rename(run.documents, away)
+    run.start()
+    write(run.downloads / "Trips.txt", "x")
+    wait_for(lambda: run.of("added") and run.of("missing"))
+    time.sleep(0.6)
+    assert run.of("missing") == [([str(run.documents)],)] and run.of("ready") == [] and FakeClaude.asked == []
+    os.rename(away, run.documents)
+    item = run.ready("Trips.txt")
+    assert run.of("missing")[1:] == [([],)] and item.suggestion.folder == str(run.documents / "Trips")
+
+
+def test_the_downloads_folder_is_away_for_a_moment(run):
+    run.start()
+    path = write(run.downloads / "Trips.txt", "x")
+    item = run.ready("Trips.txt")
+    run.engine._inbox.stop()  # or Windows wouldn't let go of the folder
+    away = run.downloads.with_name("Away")
+    os.rename(run.downloads, away)
+    run.engine.answer(item.id, suggested_decision(item))
+    assert "can't be reached" in run.finished(1)[1].error and item.state == "ready"
+    os.rename(away, run.downloads)
+    run.engine.answer(item.id, suggested_decision(item))
+    assert run.finished(2)[1].status == "moved" and not os.path.exists(path)
+
+
+def test_guesses_are_replaced_once_claude_is_back(run, monkeypatch):
+    monkeypatch.setattr(engine_module, "RETRY_FIRST", 0.4)
+    FakeClaude.fail = "network"
+    run.start()
+    for name in ("Trips one.txt", "Trips two.txt"):
+        write(run.downloads / name, name)
+    one, two = run.ready("Trips one.txt"), run.ready("Trips two.txt")
+    run.engine.shown = one.id
+    assert one.trouble == two.trouble == "network"
+    time.sleep(1)
+    assert len(run.of("ready")) == 2
+    FakeClaude.fail = None
+    wait_for(lambda: two.suggestion.source == "claude")
+    time.sleep(1)
+    assert one.suggestion.source == "offline" and len(run.of("ready")) == 3  # nobody pulls it from under the user
+    run.engine.look_again(one.id)
+    wait_for(lambda: one.suggestion.source == "claude")
+    assert one.trouble == "" and one.state == "ready"
+
+
+def test_a_folder_is_taken_out_of_the_library(run, tmp_path):
+    run.start()
+    write(run.downloads / "Payslip January.txt", "1")
+    item = run.ready("Payslip January.txt")
+    run.engine.answer(item.id, Decision("move", str(run.documents / "Trips"), item.name))
+    run.finished(1)
+    write(run.downloads / "Payslip February.txt", "2")
+    waiting = run.ready("Payslip February.txt")
+    assert waiting.suggestion.source == "learned"
+    other = tmp_path / "Other"
+    other.mkdir()
+    run.engine.use(Settings(watch_folder=str(run.downloads), library_folders=[str(other)]))
+    wait_for(lambda: waiting.suggestion.source == "claude")
+    assert waiting.suggestion.folder == str(other)
+
+
+def test_approving_many_files_walks_the_library_only_now_and_then(run, monkeypatch):
+    run.start()
+    for number in range(15):
+        write(run.downloads / f"Trips {number}.txt", str(number))
+    wait_for(lambda: len(run.of("ready")) == 15)
+    walks = []
+    original = library_module.take_snapshot
+    monkeypatch.setattr(library_module, "take_snapshot", lambda *a: (walks.append(1), original(*a))[1])
+    run.engine.answer_as_suggested([item.id for item, in run.of("ready")])
+    run.finished(15)
+    time.sleep(0.6)
+    assert len(walks) <= 3
+
+
+def test_a_folder_that_was_still_to_be_made_gets_a_new_name(run):
+    run.start()
+    for name in ("Payslip.txt", "Certificate.txt"):
+        write(run.downloads / name, name)
+    one, two = run.ready("Payslip.txt"), run.ready("Certificate.txt")
+    assert one.suggestion.new_subfolder == two.suggestion.new_subfolder == "Misc"
+    run.engine.answer(one.id, suggested_decision(one))
+    run.finished(1)
+    own = str(run.documents / "Misc")
+    write(run.downloads / "Trips.txt", "x")
+    three = run.ready("Trips.txt")
+    run.engine.answer(three.id, Decision("move", own, "Trips.txt", "Papers"))
+    run.finished(2)
+    run.engine.answer(two.id, suggested_decision(two))
+    assert run.finished(3)[1].destination == str(run.documents / "Papers" / "Certificate.txt")
+    assert sorted(os.listdir(run.documents)) == ["Papers", "Trips"]
+
+
+def test_a_scan_right_after_a_change_of_folders(run, tmp_path):
+    for place in (run.documents / "a.bin", run.documents / "b.bin", tmp_path / "Other" / "c.bin", tmp_path / "Other" / "d.bin"):
+        write(place, place.parent.name * 50)
+    run.start()
+    run.engine._jobs.put(lambda: time.sleep(0.3))  # something that takes a moment is still in line
+    run.engine.use(Settings(watch_folder=str(run.downloads), library_folders=[str(tmp_path / "Other")]))
+    run.engine.scan()
+    groups, files, _ = wait_for(lambda: run.of("scan_finished"))[0]
+    assert files == 2 and [{os.path.basename(path) for path in group.files} for group in groups] == [{"c.bin", "d.bin"}]

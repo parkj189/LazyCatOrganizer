@@ -10,30 +10,38 @@ from lazycat.core import claude_worker
 from lazycat.core.log import log
 
 IDLE_SECONDS = 600
-ANSWER_SECONDS = 150
+ANSWER_SECONDS = 75  # usually it's five; this is for a connection that hangs, with room for a second try
 
 PROBLEMS = {
     "nokey": "There is no API key for Claude yet.",
     "key": "Claude didn't accept the API key.",
     "model": "Claude doesn't know the model chosen in Settings.",
+    "credit": "Your Claude account is out of credit or has reached its spending limit.",
     "busy": "Claude is busy right now.",
     "network": "Claude can't be reached.",
     "answer": "Claude didn't give a usable answer.",
 }
 # Trying again won't fix these; something in Settings has to change first.
 NEEDS_SETTINGS = ("nokey", "key", "model")
+# These can be over by themselves. Until then, seconds to leave Claude alone.
+PASSING = {"credit": 300, "busy": 30, "network": 30}
 _STOPPED = {"error": "answer", "detail": "the helper process stopped"}
 
 
 class ClaudeError(Exception):
-    def __init__(self, kind):
-        super().__init__(PROBLEMS[kind])
+    """`said` is the API's own explanation, for problems nobody has thought of."""
+
+    def __init__(self, kind, said=""):
+        super().__init__(PROBLEMS[kind] + (f' It said: "{said}"' if said else ""))
         self.kind = kind
 
 
 class Claude:
-    def __init__(self, api_key, model):
-        self._api_key, self._model = api_key, model
+    """Without an API key, uses the sign-in that other programs on this computer
+    use for Claude, if there is one and `sign_in` allows it."""
+
+    def __init__(self, api_key, model, sign_in=True):
+        self._api_key, self._model, self._allowed = api_key, model, bool(api_key) or sign_in
         self._lock = threading.Lock()
         self._helper = None
         self._closed = False
@@ -42,13 +50,18 @@ class Claude:
 
     def warm_up(self):
         """Start the helper ahead of time; called when a download begins."""
-        if not self._closed and not self._is_blocked():
+        if self._allowed and not self._closed and not self._is_blocked():
             self._running_helper()
 
     def ask(self, request):
         """Claude's answer as a dict, or ClaudeError."""
-        if self._is_blocked():
-            raise ClaudeError(self.state)
+        if not self._allowed:
+            self.state = "nokey"
+        elif not self._is_blocked():
+            return self._ask(request)
+        raise ClaudeError(self.state)
+
+    def _ask(self, request):
         reply = self._running_helper().ask({**request, "model": self._model})
         if reply is _STOPPED:
             reply = self._running_helper().ask({**request, "model": self._model})
@@ -60,12 +73,16 @@ class Claude:
         log.warning("Claude: %s (%s)", kind, reply["detail"])
         if kind != "answer":  # that says something about one file, not about the connection
             self.state = kind
-            self._retry_at = float("inf") if kind in NEEDS_SETTINGS else time.monotonic() + 30
-        raise ClaudeError(kind)
+            self._retry_at = time.monotonic() + PASSING[kind] if kind in PASSING else float("inf")
+        raise ClaudeError(kind, reply.get("said", ""))
+
+    def try_again(self):
+        """Don't let what went wrong before stop the next request."""
+        self._retry_at = 0.0
 
     def check(self):
         """Bring `state` up to date without a file to ask about."""
-        self._retry_at = 0.0
+        self.try_again()
         try:
             self.ask({"check": True})
         except ClaudeError as problem:

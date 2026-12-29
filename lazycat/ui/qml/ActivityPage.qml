@@ -1,9 +1,22 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtQuick.Window
 import LazyCat
 
 Item {
+    id: activity
+    // No work for a page nobody sees
+    readonly property var entries: visible && Window.visibility !== Window.Hidden ? App.history : null
+    onEntriesChanged: {
+        if (!entries)
+            return
+        const place = rows.contentY - rows.originY  // a new list would start at the top
+        rows.model = entries
+        rows.forceLayout()
+        rows.contentY = rows.originY + Math.max(0, Math.min(place, rows.contentHeight - rows.height))
+    }
+
     PageTitle {
         id: title
         text: "Activity"
@@ -20,7 +33,6 @@ Item {
         id: rows
         anchors { top: title.bottom; topMargin: 12; left: parent.left; right: parent.right; bottom: parent.bottom }
         clip: true
-        model: App.history
         boundsBehavior: Flickable.StopAtBounds
         T.ScrollBar.vertical: Scroller {}
         delegate: Rectangle {
@@ -50,7 +62,7 @@ Item {
                         spacing: 8
                         Label {
                             Layout.fillWidth: true
-                            Layout.maximumWidth: implicitWidth
+                            Layout.maximumWidth: Math.ceil(implicitWidth)  // a layout rounds down, and then "…" appears
                             text: row.modelData.name
                             color: Theme.text
                             font.pixelSize: 14
@@ -58,7 +70,10 @@ Item {
                             elide: Text.ElideMiddle
                         }
                         Label {
+                            // What the name leaves, but never less than this
                             Layout.fillWidth: true
+                            Layout.minimumWidth: Math.min(implicitWidth, row.width * 0.12)
+                            Layout.preferredWidth: Layout.minimumWidth
                             text: row.modelData.undone ? "Undone" : row.modelData.where
                             color: row.failed ? Theme.bad : Theme.faint
                             font.pixelSize: 13
@@ -68,7 +83,9 @@ Item {
                     Label {
                         id: note
                         Layout.fillWidth: true
-                        text: (row.modelData.oldName ? `Was ${row.modelData.oldName}. ` : "") + row.modelData.reason
+                        text: row.modelData.problem ? `Couldn't undo. ${row.modelData.problem}`
+                            : (row.modelData.oldName ? `Was ${row.modelData.oldName}. ` : "") + row.modelData.reason
+                        color: row.modelData.problem ? Theme.bad : Theme.faint
                         elide: Text.ElideRight
                         HoverHandler { id: overNote }
                         Hint {

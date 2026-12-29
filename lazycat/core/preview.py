@@ -18,6 +18,9 @@ from lazycat.core.log import log
 TEXT_LIMIT = 2000
 IMAGE_EDGE = 1024
 _IMAGE_BYTES_LIMIT = 40 * 1024 * 1024
+# How much of any one part of an archive gets unpacked. The text wanted is near the
+# start, and a file of 1 MB can be made to unpack to many gigabytes.
+_UNPACK_LIMIT = 8 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -61,8 +64,22 @@ def _plain_text(path):
 def _pdf(path):
     from pypdf import PdfReader
 
+    pieces = []
+
+    def found(text, *_):
+        pieces.append(text)
+        if sum(map(len, pieces)) > TEXT_LIMIT:
+            raise EOFError  # that's enough; a crowded page can take pypdf minutes
+
     with open(path, "rb") as file:  # given only the path, pypdf would load the whole file into memory
-        return "\n".join(page.extract_text() or "" for page in islice(PdfReader(file).pages, 2))
+        try:
+            for page in islice(PdfReader(file).pages, 2):
+                page.extract_text(visitor_text=found)
+                pieces.append("\n")
+        except Exception:
+            if not pieces:
+                raise
+    return "".join(pieces)
 
 
 def _zip_listing(path):
@@ -74,13 +91,28 @@ def _local(tag):
     return tag.rpartition("}")[2]
 
 
+class _Beginning:
+    """The first part of a stream, as if there were nothing after it."""
+
+    def __init__(self, stream):
+        self._stream, self._left = stream, _UNPACK_LIMIT
+
+    def read(self, size):
+        data = self._stream.read(min(size, self._left))
+        self._left -= len(data)
+        return data
+
+
 def _xml_events(archive, member):
     """(tag, element) for each element as it closes, freeing it afterwards."""
     with archive.open(member) as stream:
-        for _, element in ElementTree.iterparse(stream):
-            yield _local(element.tag), element
-            if _local(element.tag) not in ("t", "v", "is", "r"):
-                element.clear()
+        try:
+            for _, element in ElementTree.iterparse(_Beginning(stream)):
+                yield _local(element.tag), element
+                if _local(element.tag) not in ("t", "v", "is", "r"):
+                    element.clear()
+        except ElementTree.ParseError:
+            pass  # it was cut off, or it's damaged; what came before that is still good
 
 
 def _collect(events, text_tag, break_tag):
@@ -117,7 +149,7 @@ def _xlsx(path):
     """Sheet names and the first rows of the first sheet."""
     with zipfile.ZipFile(path) as archive:
         members = archive.namelist()
-        names = [e.get("name", "") for tag, e in _xml_events_kept(archive, "xl/workbook.xml") if tag == "sheet"]
+        names = [e.get("name", "") for tag, e in _xml_events(archive, "xl/workbook.xml") if tag == "sheet"]
         sheets = sorted((m for m in members if re.match(r"xl/worksheets/sheet\d+\.xml$", m)),
                         key=lambda m: int(re.search(r"(\d+)\.xml", m)[1]))
         rows, row = [], []
@@ -147,12 +179,6 @@ def _xlsx(path):
         lines = [", ".join(strings.get(int(text), "") if is_shared and text.isdigit() else text
                            for is_shared, text in cells) for cells in rows]
         return f"Sheets: {', '.join(names)}\n" + "\n".join(lines)
-
-
-def _xml_events_kept(archive, member):
-    with archive.open(member) as stream:
-        for _, element in ElementTree.iterparse(stream):
-            yield _local(element.tag), element
 
 
 def _shrink_image(path):

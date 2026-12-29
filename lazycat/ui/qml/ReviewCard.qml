@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import QtQuick.Templates as T
+import QtQuick.Window
 import LazyCat
 
 // One suggestion: where the file should go, and everything needed to change that.
@@ -8,6 +9,7 @@ Item {
     id: review
     readonly property var file: App.card
     property int loaded: -1
+    property string suggested  // the folder in the suggestion
     property string action: "move"  // move, new or delete
     property string folder
     property string subfolder
@@ -26,13 +28,18 @@ Item {
             loaded = -1  // a file that is looked at again comes back with another suggestion
         else if (file.id !== loaded)
             load()
+        else if (file.folder !== suggested) {  // it has another name now
+            if (folder === suggested)
+                folder = file.folder
+            suggested = file.folder
+        }
     }
     onVisibleChanged: if (!visible) all.close()
 
     function load() {
         loaded = file.id
         action = file.action
-        folder = file.folder
+        folder = suggested = file.folder
         subfolder = file.subfolder
         filename = file.filename
         renameTo = file.renameTo
@@ -44,6 +51,13 @@ Item {
         page.contentY = 0
         settled = false
         pause.restart()
+        if (Window.activeFocusItem instanceof TextInput)
+            review.forceActiveFocus()  // what's still being typed is meant for the file before
+    }
+    function back() {
+        const listed = all.visible
+        all.close()
+        return listed
     }
     function choice() {
         return { action: action, folder: folder, subfolder: subfolder, filename: filename,
@@ -122,16 +136,17 @@ Item {
             }
             Banner {
                 readonly property bool twin: !!review.file.original
-                readonly property bool claudeTrouble: review.file.source === "offline" && App.claude.needsSettings
+                readonly property bool guess: review.file.source === "offline"
                 Layout.fillWidth: true
                 Layout.bottomMargin: 6
                 tone: twin || !review.file.sure ? "warn" : "plain"
                 title: twin ? "You already have this exact file"
-                    : review.file.source === "offline" ? "Only a guess"
+                    : guess ? "Only a guess"
                     : review.file.sure ? "" : "Not sure about this one"
                 text: (twin ? review.file.originalLabel : review.file.reason) ?? ""
-                link: twin ? "Show" : claudeTrouble ? "Settings" : ""
-                onLinkClicked: twin ? App.reveal(review.file.original) : App.openDashboard("settings")
+                link: twin ? "Show" : !guess ? "" : App.claude.needsSettings ? "Settings" : "Ask again"
+                onLinkClicked: twin ? App.reveal(review.file.original)
+                    : App.claude.needsSettings ? App.openDashboard("settings") : App.askAgain()
             }
 
             SegmentBar {
@@ -181,6 +196,7 @@ Item {
                 visible: review.action === "move" && review.renaming
                 Layout.fillWidth: true
                 label: "New name for the folder"
+                view: page
                 text: review.renameTo
                 problem: review.problems.renameTo ?? ""
                 onTextEdited: { review.renameTo = text; review.recheck() }
@@ -204,6 +220,7 @@ Item {
                 visible: review.action === "new"
                 Layout.fillWidth: true
                 label: "Name of the new folder"
+                view: page
                 text: review.subfolder
                 placeholderText: "Finance/Invoices"
                 problem: review.problems.subfolder ?? ""
@@ -223,6 +240,7 @@ Item {
                 visible: review.action !== "delete"
                 Layout.fillWidth: true
                 label: "File name"
+                view: page
                 text: review.filename
                 problem: review.problems.filename ?? ""
                 onTextEdited: { review.filename = text; review.recheck() }

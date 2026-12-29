@@ -8,6 +8,18 @@ Flickable {
     readonly property var options: App.options
     property bool replacingKey: false
     property string keyProblem: ""
+    // Whether Claude works without a key of the app's own
+    readonly property bool borrowed: !options.hasKey && options.signIn && App.claude.state === "ok"
+
+    function look() {
+        if (visible && !options.hasKey && options.signIn && App.claude.state === "")
+            App.checkClaude()
+    }
+    onVisibleChanged: look()
+    Component.onCompleted: look()
+
+    // After removing a folder the next one moves up, right under a second click.
+    Timer { id: pause; interval: 600 }
 
     contentHeight: content.implicitHeight + 60
     clip: true
@@ -59,7 +71,11 @@ Flickable {
                 GlyphButton {
                     glyph: "\uE711"
                     text: "Stop using this folder"
-                    onClicked: App.removeLibraryFolder(library.modelData)
+                    enabled: !pause.running
+                    onClicked: {
+                        pause.start()
+                        App.removeLibraryFolder(library.modelData)
+                    }
                 }
             }
         }
@@ -73,6 +89,7 @@ Flickable {
         SettingRow {
             title: "API key"
             about: page.options.hasKey ? "Kept in Windows Credential Manager."
+                : page.borrowed ? "None saved. The app uses the sign-in to Claude it found on this computer."
                 : "Without a key, suggestions are only guesses based on folder names."
             PushButton {
                 visible: page.options.hasKey && !page.replacingKey
@@ -85,7 +102,18 @@ Flickable {
             PushButton {
                 visible: page.options.hasKey && !page.replacingKey
                 text: "Remove"
-                onClicked: App.saveKey("")
+                onClicked: page.keyProblem = App.removeKey()
+            }
+            PushButton {
+                visible: page.borrowed
+                text: "Don't use it"
+                onClicked: App.setOption("sign_in", false)
+            }
+            PushButton {
+                visible: !page.options.hasKey && !page.options.signIn
+                text: "Look for a sign-in"
+                hint: "Use the one other programs on this computer have for Claude, if there is one"
+                onClicked: App.setOption("sign_in", true)
             }
         }
         RowLayout {
@@ -94,6 +122,7 @@ Flickable {
             spacing: 6
             TextBox {
                 id: key
+                view: page
                 Layout.fillWidth: true
                 echoMode: TextInput.Password
                 placeholderText: "Paste your key from platform.claude.com"
@@ -140,6 +169,7 @@ Flickable {
                 implicitHeight: 40
                 hoverEnabled: true
                 text: modelData.name
+                Accessible.name: `${text}. ${modelData.about}`
                 checked: page.options.model === modelData.id
                 onClicked: App.setOption("model", modelData.id)
                 indicator: Rectangle {
@@ -160,6 +190,7 @@ Flickable {
                     leftPadding: 44
                     spacing: 10
                     Text {
+                        textFormat: Text.PlainText
                         text: model.text
                         color: Theme.text
                         font.pixelSize: 14

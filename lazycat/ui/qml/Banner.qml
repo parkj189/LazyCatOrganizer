@@ -5,6 +5,7 @@ Rectangle {
     id: banner
     property string tone: "plain"  // plain, warn or bad
     property string title: ""
+    property var paths: []  // a line each, and the first three are enough
     property string text: ""
     property string link: ""
     property int lines: 3
@@ -31,6 +32,23 @@ Rectangle {
                 font.weight: Font.DemiBold
                 wrapMode: Text.Wrap
                 Layout.fillWidth: true
+            }
+            Repeater {
+                model: banner.paths.slice(0, 3)
+                Label {
+                    id: path
+                    required property string modelData
+                    Layout.fillWidth: true
+                    text: modelData
+                    color: Theme.text
+                    font.pixelSize: 13
+                    elide: Text.ElideMiddle
+                    HoverHandler { id: on }
+                    Hint {
+                        text: path.text
+                        visible: on.hovered && path.truncated
+                    }
+                }
             }
             Label {
                 id: words

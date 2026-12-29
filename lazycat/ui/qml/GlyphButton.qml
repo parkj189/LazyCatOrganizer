@@ -16,6 +16,7 @@ T.Button {
     Keys.onReturnPressed: click()
 
     contentItem: Text {
+        textFormat: Text.PlainText
         text: button.glyph
         font.family: Theme.icons
         font.pixelSize: button.size

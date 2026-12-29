@@ -38,18 +38,37 @@ ColumnLayout {
                              : `${all.remaining} files without a clear suggestion stay here.`
     }
     ListView {
+        id: rows
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.topMargin: 8
         Layout.bottomMargin: 8
+        Layout.leftMargin: -6  // leaves room for the frame
+        leftMargin: 6
         clip: true
+        activeFocusOnTab: true
+        keyNavigationEnabled: false  // that's for lists with something to choose
+        function scroll(distance) {
+            contentY = Math.max(originY, Math.min(originY + contentHeight - height, contentY + distance))
+        }
+        Keys.onUpPressed: scroll(-42)
+        Keys.onDownPressed: scroll(42)
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_PageUp || event.key === Qt.Key_PageDown)
+                scroll(event.key === Qt.Key_PageUp ? -height : height)
+        }
+        FocusRing {
+            z: 1
+            anchors.margins: 0
+            visible: rows.activeFocus
+        }
         model: all.files
         boundsBehavior: Flickable.StopAtBounds
         T.ScrollBar.vertical: Scroller {}
         delegate: RowLayout {
             id: line
             required property var modelData
-            width: ListView.view.width - 10
+            width: ListView.view.width - 16
             height: 42
             spacing: 9
             FileIcon { kind: line.modelData.kind; size: 1.2 }

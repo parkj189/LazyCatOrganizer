@@ -9,11 +9,13 @@ T.Button {
     implicitHeight: 26
     implicitWidth: words.implicitWidth + 12
     hoverEnabled: true
+    Accessible.name: text
     opacity: enabled ? 1 : 0.5
     Keys.onReturnPressed: click()
 
     contentItem: Text {
         id: words
+        textFormat: Text.PlainText
         text: button.text
         font.pixelSize: button.size
         font.weight: Font.DemiBold

@@ -14,6 +14,7 @@ T.CheckBox {
         border.width: box.checked ? 0 : 1
         border.color: Theme.strongLine
         Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             visible: box.checked
             text: "\uE73E"

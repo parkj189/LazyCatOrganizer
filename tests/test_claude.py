@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -17,7 +18,7 @@ REQUEST = build_request(Preview("a.pdf", 5, "text"), ["C:\\Docs"], ["Docs"], set
 
 class Api:
     def __init__(self):
-        self.requests, self.replies = [], []
+        self.requests, self.replies, self.headers = [], [], {}
         api = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -35,6 +36,8 @@ class Api:
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
+                for name, value in api.headers.items():
+                    self.send_header(name, value)
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -171,3 +174,52 @@ def test_no_connection(make, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
     with pytest.raises(ClaudeError, match="reached"):
         make().ask(REQUEST)
+
+
+@pytest.mark.parametrize("status, details", [(402, None), (429, {"error_code": "enforced_spend_limit_reached"})])
+def test_out_of_credit(api, make, status, details):
+    claude = make()
+    reply = error(status, "billing_error" if status == 402 else "rate_limit_error")
+    if details:
+        reply[1]["error"]["details"] = details
+    api.replies = [reply] * 3
+    with pytest.raises(ClaudeError, match="credit"):
+        claude.ask(REQUEST)
+    asked = len(api.requests)
+    with pytest.raises(ClaudeError, match="credit"):
+        claude.ask(REQUEST)
+    assert claude.state == "credit" and len(api.requests) == asked
+
+
+def test_nobody_waits_for_minutes(api, make):
+    claude = make()
+    claude.check()
+    api.headers = {"retry-after": "100"}
+    api.replies = [error(429, "rate_limit_error")]
+    started = time.monotonic()
+    with pytest.raises(ClaudeError, match="busy"):
+        claude.ask(REQUEST)
+    assert time.monotonic() - started < 5 and len(api.requests) == 1
+
+
+def test_the_api_explains_itself(api, make):
+    claude = make()
+    api.replies = [error(400, "invalid_request_error")]
+    with pytest.raises(ClaudeError, match='It said: "invalid_request_error"'):
+        claude.ask(REQUEST)
+    assert claude.ask(REQUEST) == ANSWER
+
+
+def test_the_sign_in_of_other_programs(api, monkeypatch):
+    """Without a key of its own, the app uses that only if it may."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-of-another-program")
+    refused, allowed = Claude("", "claude-sonnet-5", sign_in=False), Claude("", "claude-sonnet-5")
+    try:
+        refused.warm_up()
+        refused.check()
+        with pytest.raises(ClaudeError, match="no API key"):
+            refused.ask(REQUEST)
+        assert refused.state == "nokey" and refused._helper is None and api.requests == []
+        assert allowed.ask(REQUEST) == ANSWER
+    finally:
+        refused.close(), allowed.close()

@@ -10,9 +10,10 @@ In order of preference:
 import base64
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass
 
-from lazycat.core.names import clean_subfolder, name_problem, series_key
+from lazycat.core.names import clean_subfolder, is_inside, name_problem, series_key, without_invisible
 
 MOVE, NEW_FOLDER, DELETE, ASK = "move_existing", "new_folder", "delete", "ask_user"
 
@@ -74,6 +75,8 @@ def folder_labels(folders, roots):
     """Short names such as "Documents\\Finance". Leaving out the part above the
     chosen folders saves tokens and keeps the user's name out of the request."""
     labels = []
+    names = Counter((os.path.basename(root) or root).lower()
+                    for root in {os.path.normcase(root.rstrip("\\")) for root in roots})
     for folder in folders:
         root = max((r for r in roots if os.path.normcase(folder + "\\").startswith(
             os.path.normcase(r.rstrip("\\") + "\\"))), key=len, default=None)
@@ -81,10 +84,15 @@ def folder_labels(folders, roots):
             labels.append(folder)
             continue
         name = os.path.basename(root.rstrip("\\")) or root.rstrip("\\")
-        if sum((os.path.basename(r.rstrip("\\")) or r).lower() == name.lower() for r in roots) > 1:
+        if names[name.lower()] > 1:
             name = f"{os.path.basename(os.path.dirname(root.rstrip(chr(92))))}\\{name}"
         labels.append(name + folder[len(root.rstrip("\\")):])
     return labels
+
+
+def readable(path, roots):
+    """A folder or file the way the app shows it: "Documents › Finance"."""
+    return folder_labels([path], roots)[0].rstrip("\\").replace("\\", " › ")
 
 
 def build_request(preview, folders, labels, own_folders):
@@ -115,13 +123,13 @@ def read_answer(answer, preview, folders, own_folders):
     number = answer["folder"]
     folder = folders[number - 1] if 1 <= number <= len(folders) else ""
     action, reason = answer["action"], answer["reason"].strip()
-    filename = answer["filename"].strip()
+    filename = without_invisible(answer["filename"]).strip()
     original_ext = os.path.splitext(preview.name)[1]
     if name_problem(filename) or os.path.splitext(filename)[1].lower() != original_ext.lower():
         filename = preview.name
     subfolder = rename = ""
     if action == NEW_FOLDER:
-        subfolder, problem = clean_subfolder(answer["new_subfolder"])
+        subfolder, problem = clean_subfolder(without_invisible(answer["new_subfolder"]))
         if not folder or problem:
             action, subfolder = ASK, ""
         elif os.path.isdir(os.path.join(folder, subfolder)):
@@ -129,7 +137,7 @@ def read_answer(answer, preview, folders, own_folders):
     elif action == MOVE and not folder:
         action = ASK
     if action == MOVE and os.path.normcase(folder) in own_folders:
-        rename = answer["rename_folder_to"].strip()
+        rename = without_invisible(answer["rename_folder_to"]).strip()
         if name_problem(rename) or rename.lower() == os.path.basename(folder).lower():
             rename = ""
     return Suggestion(action, reason, filename, "" if action == DELETE else folder, subfolder, rename)
@@ -138,13 +146,16 @@ def read_answer(answer, preview, folders, own_folders):
 # -- without Claude ---------------------------------------------------------
 
 
-def from_experience(filename, store):
-    """The folder earlier files of this series went to, if they agree."""
+def from_experience(filename, store, roots):
+    """The folder earlier files of this series went to, if they agree and it is
+    still one of those to sort into."""
     key = series_key(filename)
     if key is None:
         return None
     folders = store.folders_for_series(key)
-    if not folders or len({os.path.normcase(f) for f in folders}) > 1 or not os.path.isdir(folders[0]):
+    if len({os.path.normcase(f) for f in folders}) != 1 or not any(is_inside(folders[0], root) for root in roots):
+        return None
+    if not os.path.isdir(folders[0]):
         return None
     return Suggestion(MOVE, "You filed the last one like this here.", filename, folders[0], source="learned")
 

@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import time
 
 import pytest
@@ -216,3 +217,61 @@ def test_waits_without_using_the_processor(watched):
     watched.inbox._list = lambda: (looks.append(1), original())[1]
     time.sleep(1.5)
     assert looks == []
+
+
+def test_editing_a_file_that_is_waiting(watched):
+    """What was suggested for an empty file doesn't fit any more once it's full."""
+    watched.start()
+    path = write(watched.folder / "notes.txt", "one")
+    wait_for(lambda: watched.names == ["notes.txt"])
+    os.utime(path)
+    time.sleep(1.0)
+    assert watched.names == ["notes.txt"]
+    write(path, "one two three")
+    wait_for(lambda: watched.names == ["notes.txt"] * 2)
+    assert watched.gone == ["notes.txt"]
+    # The same while the app is closed.
+    watched.stop()
+    watched.store.db.execute("UPDATE inbox SET proposal='{}'")
+    write(path, "one two three four")
+    watched.start()
+    wait_for(lambda: len(watched.arrived) == 3)
+    time.sleep(0.5)
+    assert watched.arrived[2:] == [("notes.txt", "")]
+
+
+def test_names_from_other_systems_are_not_in_the_way(watched):
+    watched.start()
+    write(watched.folder / "half \ud83d.txt")
+    write(watched.folder / "fine 😀.txt")
+    wait_for(lambda: watched.names == ["fine 😀.txt"])
+
+
+def test_a_file_is_announced_even_if_it_cannot_be_noted(watched, monkeypatch):
+    watched.start()
+
+    def full(*_):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr(watched.inbox, "_save", full)
+    write(watched.folder / "a.txt")
+    wait_for(lambda: watched.names == ["a.txt"])
+    monkeypatch.undo()
+    time.sleep(0.5)
+    write(watched.folder / "b.txt")
+    wait_for(lambda: watched.names == ["a.txt", "b.txt"])
+
+
+def test_starting_over_loses_nothing(watched, monkeypatch):
+    watched.start()
+    finished, fail = watched.inbox._finished, [1]
+
+    def hiccup(*args):
+        if fail:
+            fail.pop()
+            raise RuntimeError("something nobody thought of")
+        return finished(*args)
+
+    monkeypatch.setattr(watched.inbox, "_finished", hiccup)
+    write(watched.folder / "a.txt")
+    wait_for(lambda: watched.names == ["a.txt"])

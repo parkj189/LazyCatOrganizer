@@ -175,6 +175,8 @@ class PixelStage(QQuickItem):
     @Slot(float, float, result=bool)
     def pet(self, x, y):
         """A click at this spot. True if it was on the cat."""
+        if self._still:
+            return False  # the heart would stay there
         x, y = x / self._unit - self._columns / 2, y / self._unit - (self._rows - FEET)
         if not self._cat.show.is_cat(x, y):
             return False
