@@ -71,6 +71,7 @@ class Window:
 @pytest.fixture
 def window(folders, impatient, recycle_bin, monkeypatch):
     monkeypatch.setattr(engine, "Claude", FakeClaude)
+    FakeClaude.asked, FakeClaude.fail, FakeClaude.delay = [], None, 0.0
     downloads, documents = folders
     (documents / "Trips").mkdir()
     Settings(watch_folder=str(downloads), library_folders=[str(documents)], panel_x=7, panel_y=9).save()
@@ -159,6 +160,7 @@ def test_both_halves_speak_the_same_language(folders, store, monkeypatch, impati
     write(documents / "a.txt", "twin")
     write(documents / "b.txt", "twin")
     monkeypatch.setattr(engine, "Claude", FakeClaude)
+    FakeClaude.asked, FakeClaude.fail, FakeClaude.delay = [], None, 0.0
     settings = Settings(watch_folder=str(downloads), library_folders=[str(documents)])
     loop = Loop()
     controller = Controller(settings, store, lambda *_: None, loop)
